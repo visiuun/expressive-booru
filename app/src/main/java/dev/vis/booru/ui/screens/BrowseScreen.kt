@@ -73,6 +73,7 @@ import dev.vis.booru.data.FeedRegistry
 import dev.vis.booru.data.Source
 import dev.vis.booru.data.friendlyError
 import dev.vis.booru.ui.Routes
+import dev.vis.booru.ui.ScrollToLastViewed
 import dev.vis.booru.ui.components.RadialMenuHost
 import dev.vis.booru.ui.components.rememberPostRadialItems
 import dev.vis.booru.ui.components.rememberRadialMenuState
@@ -122,6 +123,7 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
     var confirmBulk by remember { mutableStateOf(false) }
     val bulk by BulkDownloader.state.collectAsState()
     val grid = rememberLazyStaggeredGridState()
+    ScrollToLastViewed(feed.key, visible, grid)
     val radial = rememberRadialMenuState()
     var infoFor by remember { mutableStateOf<dev.vis.booru.data.Post?>(null) }
     val radialItems = rememberPostRadialItems(onInfo = { infoFor = it })

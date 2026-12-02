@@ -38,6 +38,8 @@ import dev.vis.booru.data.AppSettings
 import dev.vis.booru.data.Favorite
 import dev.vis.booru.data.Post
 import dev.vis.booru.ui.Routes
+import dev.vis.booru.ui.ScrollToLastViewed
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import dev.vis.booru.ui.components.EmptyView
 import dev.vis.booru.ui.components.LocalBottomInset
 import dev.vis.booru.ui.components.PostGrid
@@ -76,6 +78,8 @@ fun FavoritesScreen(nav: NavHostController, settings: AppSettings) {
         sources.filter { it.id in ids }
     }
 
+    val grid = rememberLazyStaggeredGridState()
+    ScrollToLastViewed("${Routes.FAV_FEED}|$site|$query", shown, grid)
     val radial = rememberRadialMenuState()
     var infoFor by remember { mutableStateOf<Post?>(null) }
     val radialItems = rememberPostRadialItems(onInfo = { infoFor = it })
@@ -128,6 +132,7 @@ fun FavoritesScreen(nav: NavHostController, settings: AppSettings) {
                 onOpen = { p -> nav.navigate(Routes.viewer("${Routes.FAV_FEED}|$site|$query", p.key)) },
                 radial = radial,
                 radialItems = radialItems,
+                state = grid,
                 contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp + LocalBottomInset.current),
             )
         }

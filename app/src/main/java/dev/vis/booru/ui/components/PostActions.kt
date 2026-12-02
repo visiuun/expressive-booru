@@ -27,8 +27,8 @@ import dev.vis.booru.ui.toast
 fun Post.shareUrl(): String = Graph.sources.get(sourceId)?.postPageUrl(id) ?: fileUrl ?: sampleUrl.orEmpty()
 
 /**
- * The radial menu every post grid shares, clockwise from the top:
- * favorite, download, info, share, open in browser, copy link.
+ * The radial menu every post grid shares, clockwise from the top: details, share, open in
+ * browser, copy link, download (lower left), favorite (upper left).
  */
 @Composable
 fun rememberPostRadialItems(onInfo: (Post) -> Unit): (Post) -> List<RadialItem> {
@@ -39,19 +39,20 @@ fun rememberPostRadialItems(onInfo: (Post) -> Unit): (Post) -> List<RadialItem> 
     return remember(context, haptics) {
         { post ->
             val fav = post.key in favKeys.value
+            // Clockwise from the top. Favorite and download sit on the left, favorite above download.
             listOf(
-                RadialItem(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (fav) "Remove from favorites" else "Add to favorites", active = fav) {
-                    val now = Graph.favorites.toggle(post)
-                    haptics.toggle(now)
-                    toast(context, if (now) "Added to favorites" else "Removed from favorites")
-                },
-                RadialItem(Icons.Rounded.Download, "Download") { Downloader.download(context, post) },
                 RadialItem(Icons.Rounded.Info, "Details") { info.value(post) },
                 RadialItem(Icons.Rounded.Share, "Share") { shareText(context, post.shareUrl()) },
                 RadialItem(Icons.AutoMirrored.Rounded.OpenInNew, "Open in browser") {
                     Graph.sources.get(post.sourceId)?.let { openUrl(context, it.postPageUrl(post.id)) }
                 },
                 RadialItem(Icons.Rounded.Link, "Copy link") { copyText(context, post.shareUrl()) },
+                RadialItem(Icons.Rounded.Download, "Download") { Downloader.download(context, post) },
+                RadialItem(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (fav) "Remove from favorites" else "Add to favorites", active = fav) {
+                    val now = Graph.favorites.toggle(post)
+                    haptics.toggle(now)
+                    toast(context, if (now) "Added to favorites" else "Removed from favorites")
+                },
             )
         }
     }

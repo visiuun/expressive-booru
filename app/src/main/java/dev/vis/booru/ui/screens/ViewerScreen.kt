@@ -39,8 +39,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
@@ -86,7 +84,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.geometry.Size
+import dev.vis.booru.ui.LastViewed
+import me.saket.telephoto.zoomable.ZoomableContentLocation
+import me.saket.telephoto.zoomable.zoomable
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +115,7 @@ import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import dev.vis.booru.Graph
+import dev.vis.booru.R
 import dev.vis.booru.data.AppSettings
 import dev.vis.booru.data.Downloader
 import dev.vis.booru.data.FeedRegistry
@@ -195,10 +202,24 @@ fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String,
 
         LaunchedEffect(pager.currentPage, list.size) {
             if (feed != null && pager.currentPage >= list.size - 4) feed.loadMore()
+            // So the grid can scroll to wherever you ended up.
+            list.getOrNull(pager.currentPage)?.let { LastViewed.set(feedKey, it.key) }
         }
+
+        // Controls sit at thumb height, not on the bottom edge. While they show, the media fits in
+        // the space above them so nothing is covered; hidden, it gets the whole screen back.
+        val density = LocalDensity.current
+        val screenDp = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+        val thumbLift = (screenDp * 0.07f).coerceIn(16.dp, 72.dp)
+        var controlsPx by remember { mutableIntStateOf(0) }
+        val mediaInset by animateDpAsState(
+            if (chrome) with(density) { controlsPx.toDp() } else 0.dp,
+            MaterialTheme.motionScheme.defaultSpatialSpec(), label = "mediaInset",
+        )
 
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { list[it].key }) { page ->
             val post = list[page]
+            Box(Modifier.fillMaxSize().padding(bottom = mediaInset.coerceAtLeast(0.dp))) { // the spring overshoots past 0
             if (post.isVideo) {
                 VideoPage(
                     post, active = pager.settledPage == page, settings = settings, muted = muted,
@@ -208,6 +229,7 @@ fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String,
                 )
             } else {
                 ImagePage(post, settings, onTap = { chrome = !chrome }, onLongPress = { info = true })
+            }
             }
         }
 
@@ -232,8 +254,9 @@ fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String,
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .onSizeChanged { controlsPx = it.height }
                     .padding(WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = thumbLift),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -331,6 +354,8 @@ private class Playback {
     var buffering by mutableStateOf(false)
     var position by mutableLongStateOf(0L)
     var duration by mutableLongStateOf(0L)
+    var videoWidth by mutableIntStateOf(0)
+    var videoHeight by mutableIntStateOf(0)
 }
 
 @Composable
@@ -343,6 +368,8 @@ private fun rememberPlayback(player: Player?): Playback {
             state.buffering = player.playbackState == Player.STATE_BUFFERING
             state.duration = player.duration.coerceAtLeast(0L)
             state.position = player.currentPosition.coerceAtLeast(0L)
+            state.videoWidth = (player.videoSize.width * player.videoSize.pixelWidthHeightRatio).toInt()
+            state.videoHeight = player.videoSize.height
         }
         val listener = object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) = sync()
@@ -440,7 +467,7 @@ private fun ImagePage(post: Post, settings: AppSettings, onTap: () -> Unit, onLo
 /**
  * A video page. ExoPlayer's own controller is off: playback is driven from the bottom pill, so
  * nothing of the player's sits under (or fights with) the app's controls. Tap toggles the
- * controls; double-tap either side skips 10 seconds.
+ * controls. It zooms like an image: pinch, double-tap, or double-tap and drag with one finger.
  */
 @Composable
 private fun VideoPage(
@@ -487,54 +514,30 @@ private fun VideoPage(
         }
     }
     val playback = rememberPlayback(player)
-    var skip by remember { mutableIntStateOf(0) }
-    var skipTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(skipTick) { if (skipTick > 0) { delay(650); skip = 0 } }
+    val zoom = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 6f))
+    // Tell the zoom where the picture actually is inside the letterbox, so it pans to its edges.
+    LaunchedEffect(zoom, playback.videoWidth, playback.videoHeight) {
+        if (playback.videoWidth > 0 && playback.videoHeight > 0) {
+            zoom.setContentLocation(
+                ZoomableContentLocation.scaledInsideAndCenterAligned(Size(playback.videoWidth.toFloat(), playback.videoHeight.toFloat())),
+            )
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (android.view.LayoutInflater.from(ctx).inflate(R.layout.zoomable_player, null, false) as PlayerView).apply {
                     this.player = player
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     keepScreenOn = true
                 }
             },
-            modifier = Modifier.fillMaxSize(),
-        )
-        // Compose owns the touches; horizontal swipes still reach the pager.
-        Box(
-            Modifier.fillMaxSize().pointerInput(player) {
-                detectTapGestures(
-                    onTap = { onTap() },
-                    onDoubleTap = { at ->
-                        val forward = at.x > size.width / 2f
-                        val target = (player.currentPosition + if (forward) 10_000 else -10_000)
-                            .coerceIn(0L, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
-                        player.seekTo(target)
-                        haptics.tick()
-                        skip = if (forward) 1 else -1
-                        skipTick++
-                    },
-                )
-            },
+            // Telephoto owns the touches: tap, pinch, double-tap and double-tap-and-drag zoom; at
+            // 1x horizontal swipes still reach the pager.
+            modifier = Modifier.fillMaxSize().zoomable(zoom, onClick = { onTap() }),
         )
         if (playback.buffering) LoadingIndicator(Modifier.align(Alignment.Center).size(56.dp), color = Color.White)
-        if (skip != 0) {
-            Surface(
-                shape = CircleShape, color = Color.Black.copy(alpha = 0.55f), contentColor = Color.White,
-                modifier = Modifier.align(if (skip > 0) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 40.dp),
-            ) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (skip > 0) Icons.Rounded.FastForward else Icons.Rounded.FastRewind, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("10s", style = MaterialTheme.typography.labelLargeEmphasized)
-                }
-            }
-        }
     }
 }
 

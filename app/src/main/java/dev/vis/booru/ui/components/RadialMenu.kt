@@ -47,6 +47,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -75,13 +78,16 @@ private val OuterRadius = 108.dp
 private val InnerRadius = 42.dp
 private val Pop = 10.dp
 private val Gap = 6.dp
+private val Corner = 12.dp
+private val MinSliceArc = 64.dp
+private val EdgeMargin = 8.dp
 
 @Stable
 class RadialMenuState {
     var open by mutableStateOf(false)
         private set
-    /** Centre of the pie in host coordinates; kept after closing so the exit animation stays put. */
-    var center by mutableStateOf(Offset.Zero)
+    /** Where the slices are; kept after closing so the exit animation stays put. */
+    var layout by mutableStateOf<PieLayout?>(null)
         private set
     var items by mutableStateOf<List<RadialItem>>(emptyList())
         private set
@@ -90,13 +96,17 @@ class RadialMenuState {
 
     internal var host: LayoutCoordinates? = null
     internal var onFinished: (picked: Boolean) -> Unit = {}
-    internal var hostSize = androidx.compose.ui.geometry.Size.Zero
-    internal var outerPx = 0f
-    internal var deadPx = 0f
-    internal var slopPx = 0f
+    /** Area the pie must stay inside, in host coordinates (clear of the status bar and the nav pill). */
+    internal var safe = Rect.Zero
+    internal var px = Metrics()
     private var source: LayoutCoordinates? = null
     private var touchStart = Offset.Zero
     private var armed = false
+
+    internal class Metrics(
+        val inner: Float = 0f, val outer: Float = 0f, val pop: Float = 0f, val gap: Float = 0f,
+        val corner: Float = 0f, val minArc: Float = 0f, val dead: Float = 0f, val slop: Float = 0f,
+    )
 
     private fun toHost(from: LayoutCoordinates, local: Offset): Offset? {
         val h = host ?: return null
@@ -104,18 +114,20 @@ class RadialMenuState {
         return h.localPositionOf(from, local)
     }
 
-    /** Opens the pie at [local] inside [from]; pushed inward so it never leaves the host. */
+    /** Opens the pie under the finger at [local] inside [from]; near an edge the slices fan out. */
     fun start(from: LayoutCoordinates, local: Offset, items: List<RadialItem>) {
         val p = toHost(from, local) ?: return
-        val margin = outerPx + slopPx * 2
-        center = Offset(
-            p.x.coerceIn(margin, (hostSize.width - margin).coerceAtLeast(margin)),
-            p.y.coerceIn(margin, (hostSize.height - margin).coerceAtLeast(margin)),
+        val m = px
+        val l = layoutPie(
+            p.x, p.y, safe.left, safe.top, safe.right, safe.bottom, items.size,
+            m.inner, m.outer, m.pop, m.minArc, m.gap, m.corner,
         )
+        layout = l
         source = from
         touchStart = p
-        // When the pie had to move, the finger starts off-centre: wait for a deliberate move before selecting.
-        armed = (p - center).getDistance() < deadPx
+        // The hub only sits off the finger when the finger is closer to the edge than the hub is
+        // wide; then wait for a deliberate move before selecting.
+        armed = (p - Offset(l.cx, l.cy)).getDistance() < m.dead
         this.items = items
         selected = -1
         open = true
@@ -123,14 +135,14 @@ class RadialMenuState {
 
     fun move(local: Offset) {
         val from = source ?: return
+        val l = layout ?: return
         val p = toHost(from, local) ?: return
-        if (!armed && (p - touchStart).getDistance() > slopPx) armed = true
+        if (!armed && (p - touchStart).getDistance() > px.slop) armed = true
         if (!armed) return
-        val d = p - center
-        selected = if (d.getDistance() < deadPx || items.isEmpty()) -1 else {
-            val sweep = 360f / items.size
-            val deg = Math.toDegrees(atan2(d.y, d.x).toDouble()).toFloat()
-            (((deg + 90f + sweep / 2f) % 360f + 360f) % 360f / sweep).toInt().coerceIn(0, items.lastIndex)
+        val d = p - Offset(l.cx, l.cy)
+        selected = if (d.getDistance() < px.dead || items.isEmpty()) -1 else {
+            val slot = l.slotAt(Math.toDegrees(atan2(d.y, d.x).toDouble()).toFloat())
+            if (slot < 0) -1 else l.order[slot]
         }
     }
 
@@ -161,11 +173,15 @@ fun rememberRadialMenuState() = remember { RadialMenuState() }
 fun RadialMenuHost(state: RadialMenuState, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val density = LocalDensity.current
     val haptics = LocalHaptics.current
-    with(density) {
-        state.outerPx = (OuterRadius + Pop).toPx()
-        state.deadPx = (InnerRadius * 0.8f).toPx()
-        state.slopPx = 12.dp.toPx()
+    val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
+    val bottomInset = with(density) { LocalBottomInset.current.toPx() }
+    state.px = with(density) {
+        RadialMenuState.Metrics(
+            inner = InnerRadius.toPx(), outer = OuterRadius.toPx(), pop = Pop.toPx(), gap = Gap.toPx(),
+            corner = Corner.toPx(), minArc = MinSliceArc.toPx(), dead = (InnerRadius * 0.8f).toPx(), slop = 12.dp.toPx(),
+        )
     }
+    val margin = with(density) { EdgeMargin.toPx() }
     state.onFinished = { picked -> if (picked) haptics.confirm() }
     LaunchedEffect(state) {
         snapshotFlow { state.open }.drop(1).collect { if (it) haptics.longPress() }
@@ -176,7 +192,13 @@ fun RadialMenuHost(state: RadialMenuState, modifier: Modifier = Modifier, conten
     Box(
         modifier.onGloballyPositioned {
             state.host = it
-            state.hostSize = androidx.compose.ui.geometry.Size(it.size.width.toFloat(), it.size.height.toFloat())
+            val topInRoot = it.positionInRoot().y
+            state.safe = Rect(
+                margin,
+                (statusTop - topInRoot).coerceAtLeast(0f) + margin,
+                it.size.width - margin,
+                it.size.height - bottomInset - margin,
+            )
         },
     ) {
         content()
@@ -189,29 +211,26 @@ private fun RadialOverlay(state: RadialMenuState) {
     val motion = MaterialTheme.motionScheme
     val progress by animateFloatAsState(if (state.open) 1f else 0f, motion.fastSpatialSpec(), label = "radialScale")
     val alpha by animateFloatAsState(if (state.open) 1f else 0f, motion.fastEffectsSpec(), label = "radialAlpha")
-    if (alpha <= 0.01f && !state.open) return
+    val l = state.layout
+    if ((alpha <= 0.01f && !state.open) || l == null) return
 
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val outer = with(density) { OuterRadius.toPx() }
-    val inner = with(density) { InnerRadius.toPx() }
     val pop = with(density) { Pop.toPx() }
     val gap = with(density) { Gap.toPx() }
-    val corner = with(density) { 12.dp.toPx() }
     val items = state.items
-    val n = items.size.coerceAtLeast(1)
-    val sweep = 360f / n
-    val c = state.center
+    val c = Offset(l.cx, l.cy)
 
-    // Per-slice "lift" so the hovered slice pops out with a spring and the old one settles back.
-    val lifts = items.indices.map { i ->
-        animateFloatAsState(if (i == state.selected) 1f else 0f, motion.fastSpatialSpec(), label = "slice$i").value
+    // Per-slot "lift" so the hovered slice pops out with a spring and the old one settles back.
+    val lifts = l.order.indices.map { k ->
+        animateFloatAsState(if (l.order[k] == state.selected) 1f else 0f, motion.fastSpatialSpec(), label = "slice$k").value
     }
     val sliceColor = scheme.secondaryContainer
     val sliceContent = scheme.onSecondaryContainer
     val hotColor = scheme.primary
     val hotContent = scheme.onPrimary
     val hubColor = scheme.surfaceContainerHighest
+    val hub = with(density) { InnerRadius.toPx() } - gap
 
     Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)))
@@ -226,42 +245,56 @@ private fun RadialOverlay(state: RadialMenuState) {
             },
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                items.indices.forEach { i ->
-                    val lift = lifts[i]
-                    val mid = Math.toRadians((-90f + i * sweep).toDouble())
+                l.order.indices.forEach { k ->
+                    val lift = lifts[k]
+                    val mid = Math.toRadians(l.slotCenter(k).toDouble())
                     val shift = Offset((cos(mid) * pop * lift).toFloat(), (sin(mid) * pop * lift).toFloat())
                     slice(
-                        c + shift, inner, outer + pop * 0.5f * lift,
-                        start = -90f - sweep / 2f + i * sweep, sweep = sweep, gap = gap, corner = corner,
+                        c + shift, l.inner, l.outer + pop * 0.5f * lift,
+                        start = l.start + k * l.sweep, sweep = l.sweep, gap = gap, corner = l.corner,
                         color = lerp(sliceColor, hotColor, lift),
                     )
                 }
-                // Hub: letting go here cancels.
-                drawCircle(hubColor, radius = inner - gap, center = c)
+                // Hub, under the finger: letting go here cancels.
+                drawCircle(hubColor, radius = hub, center = c)
             }
             Icon(
                 Icons.Rounded.Close, null, tint = scheme.onSurfaceVariant,
                 modifier = Modifier.pinAt(c.x, c.y).size(22.dp),
             )
-            items.forEachIndexed { i, item ->
-                val lift = lifts[i]
-                val mid = Math.toRadians((-90f + i * sweep).toDouble())
-                val r = (inner + outer) / 2f + pop * 1.25f * lift
+            l.order.forEachIndexed { k, i ->
+                val item = items.getOrNull(i) ?: return@forEachIndexed
+                val lift = lifts[k]
+                val mid = Math.toRadians(l.slotCenter(k).toDouble())
+                val r = (l.inner + l.outer) / 2f + pop * 1.25f * lift
                 val iconSize = with(density) { (26.dp + 4.dp * lift).toPx() }
-                val x = c.x + (cos(mid) * r).toFloat()
-                val y = c.y + (sin(mid) * r).toFloat()
                 Icon(
                     item.icon, item.label,
                     tint = lerp(sliceContent, hotContent, lift),
-                    modifier = Modifier.pinAt(x, y).size(with(density) { iconSize.toDp() }),
+                    modifier = Modifier
+                        .pinAt(c.x + (cos(mid) * r).toFloat(), c.y + (sin(mid) * r).toFloat())
+                        .size(with(density) { iconSize.toDp() }),
                 )
             }
             items.getOrNull(state.selected)?.let { item ->
-                val clear = outer + pop + with(density) { 28.dp.toPx() }
-                val above = c.y - clear - with(density) { 20.dp.toPx() } > 0f
+                // Label beyond the slices, on the open side.
+                val clear = l.outer + pop + with(density) { 28.dp.toPx() }
+                val safe = state.safe
+                val halfW = with(density) { 72.dp.toPx() }
+                val halfH = with(density) { 20.dp.toPx() }
+                val at = if (l.full) {
+                    val above = c.y - clear - halfH > safe.top
+                    Offset(c.x, if (above) c.y - clear else c.y + clear)
+                } else {
+                    val mid = Math.toRadians((l.start + l.span / 2f).toDouble())
+                    Offset(c.x + (cos(mid) * clear).toFloat(), c.y + (sin(mid) * clear).toFloat())
+                }
                 Surface(
                     shape = CircleShape, color = scheme.inverseSurface, contentColor = scheme.inverseOnSurface,
-                    modifier = Modifier.pinAt(c.x, if (above) c.y - clear else c.y + clear),
+                    modifier = Modifier.pinAt(
+                        at.x.coerceIn(safe.left + halfW, (safe.right - halfW).coerceAtLeast(safe.left + halfW)),
+                        at.y.coerceIn(safe.top + halfH, (safe.bottom - halfH).coerceAtLeast(safe.top + halfH)),
+                    ),
                 ) {
                     Text(item.label, style = MaterialTheme.typography.labelLargeEmphasized, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                 }
