@@ -1,60 +1,81 @@
 package dev.vis.booru.ui.screens
 
 import android.app.Activity
-import android.view.View
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +83,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -80,6 +103,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
@@ -92,10 +116,13 @@ import dev.vis.booru.data.Post
 import dev.vis.booru.data.TagCategory
 import dev.vis.booru.data.formatDate
 import dev.vis.booru.data.humanSize
+import dev.vis.booru.ui.LocalHaptics
 import dev.vis.booru.ui.Routes
+import dev.vis.booru.ui.components.AiBadge
 import dev.vis.booru.ui.components.ErrorView
 import dev.vis.booru.ui.components.LoadingView
 import dev.vis.booru.ui.components.RatingBadge
+import dev.vis.booru.ui.components.shareUrl
 import dev.vis.booru.ui.copyText
 import dev.vis.booru.ui.openUrl
 import dev.vis.booru.ui.shareText
@@ -103,23 +130,27 @@ import dev.vis.booru.ui.theme.isDarkScheme
 import dev.vis.booru.ui.theme.tagColor
 import dev.vis.booru.ui.toast
 import dev.vis.booru.ui.withToken
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.rememberZoomableState
 
+private val FavoritePink = Color(0xFFFF5C8A)
+
 /**
  * Full-screen swipeable viewer over a feed (or the favorites list). Swiping near the end of a
  * feed loads the next page, so you can keep going without returning to the grid.
+ *
+ * Every control lives at the bottom, in thumb reach: a floating toolbar for the post, and for
+ * videos a playback pill above it. Tap the media to hide or show them.
  */
 @Composable
 fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String, postKey: String) {
-    val context = LocalContext.current
     val isFav = feedKey.startsWith(Routes.FAV_FEED)
     val feed = remember(feedKey) { if (isFav) null else FeedRegistry.get(feedKey) }
     val favorites by Graph.favorites.items.collectAsState()
-    val favKeys by Graph.favorites.keys.collectAsState()
 
     // Favorites are a snapshot so un-hearting a post doesn't yank it out from under the pager.
     val favSnapshot = remember(feedKey) {
@@ -145,15 +176,22 @@ fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String,
                 feed != null && (feed.loading || !feed.endReached) -> LoadingView()
                 else -> ErrorView("This post isn't available any more.", title = "Not found")
             }
-            IconButton(onClick = { nav.popBackStack() }, modifier = Modifier.padding(top = 32.dp, start = 4.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
-            }
+            FilledIconButton(
+                onClick = { nav.popBackStack() },
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues()).padding(bottom = 16.dp),
+            ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
             return@Box
         }
 
         val startIndex = remember { list.indexOfFirst { it.key == postKey }.coerceAtLeast(0) }
         val pager = rememberPagerState(initialPage = startIndex) { list.size }
         var info by remember { mutableStateOf(false) }
+        // The settled video page's player, so the bottom controls can drive it.
+        var player by remember { mutableStateOf<Pair<String, ExoPlayer>?>(null) }
+        var muted by remember { mutableStateOf(settings.muted) }
+        // Bumped on every control touch so auto-hide waits for the user to stop fiddling.
+        var touched by remember { mutableIntStateOf(0) }
 
         LaunchedEffect(pager.currentPage, list.size) {
             if (feed != null && pager.currentPage >= list.size - 4) feed.loadMore()
@@ -162,60 +200,61 @@ fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String,
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { list[it].key }) { page ->
             val post = list[page]
             if (post.isVideo) {
-                VideoPage(post, active = pager.settledPage == page, settings = settings, onControllerVisible = { chrome = it })
+                VideoPage(
+                    post, active = pager.settledPage == page, settings = settings, muted = muted,
+                    onTap = { chrome = !chrome },
+                    onPlayer = { p -> player = post.key to p },
+                    onPlayerGone = { p -> if (player?.second === p) player = null },
+                )
             } else {
                 ImagePage(post, settings, onTap = { chrome = !chrome }, onLongPress = { info = true })
             }
         }
 
         val current = list.getOrNull(pager.currentPage) ?: list.first()
-        val source = Graph.sources.get(current.sourceId)
-        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-            var menu by remember { mutableStateOf(false) }
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("#${current.id}", style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                        Text(
-                            listOfNotNull(source?.name, "${pager.currentPage + 1} / ${list.size}${if (feed != null && !feed.endReached) "+" else ""}").joinToString(" · "),
-                            style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.75f), maxLines = 1,
-                        )
-                    }
-                },
-                navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                actions = {
-                    val fav = current.key in favKeys
-                    IconButton(onClick = { Graph.favorites.toggle(current) }) {
-                        Icon(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Favorite", tint = if (fav) Color(0xFFFF5C8A) else Color.White)
-                    }
-                    IconButton(onClick = { Downloader.download(context, current) }) { Icon(Icons.Rounded.Download, "Download") }
-                    IconButton(onClick = { info = true }) { Icon(Icons.Rounded.Info, "Details") }
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        val page = source?.postPageUrl(current.id)
-                        DropdownMenuItem(text = { Text("Share link") }, leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = {
-                            menu = false; shareText(context, page ?: current.fileUrl.orEmpty())
-                        })
-                        DropdownMenuItem(text = { Text("Open in browser") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) }, onClick = {
-                            menu = false; page?.let { openUrl(context, it) }
-                        })
-                        DropdownMenuItem(text = { Text("Copy file link") }, leadingIcon = { Icon(Icons.Rounded.Link, null) }, onClick = {
-                            menu = false; copyText(context, current.fileUrl ?: current.sampleUrl.orEmpty())
-                        })
-                        DropdownMenuItem(text = { Text("Copy tags") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = {
-                            menu = false; copyText(context, current.tags.joinToString(" "))
-                        })
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Black.copy(alpha = 0.5f),
-                    titleContentColor = Color.White, navigationIconContentColor = Color.White, actionIconContentColor = Color.White,
-                ),
-            )
+        val activePlayer = player?.takeIf { it.first == current.key }?.second
+        val playback = rememberPlayback(activePlayer)
+
+        // Videos are for watching: once playing, the controls step aside after a few seconds.
+        LaunchedEffect(chrome, playback.playing, touched, activePlayer) {
+            if (chrome && activePlayer != null && playback.playing && !info) {
+                delay(3500)
+                chrome = false
+            }
+        }
+
+        AnimatedVisibility(
+            chrome,
+            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 2 } + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            exit = slideOutVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 2 } + fadeOut(MaterialTheme.motionScheme.defaultEffectsSpec()),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(WindowInsets.navigationBarsIgnoringVisibility.asPaddingValues())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PositionChip(current, pager.currentPage + 1, list.size, more = feed != null && !feed.endReached)
+                if (activePlayer != null) {
+                    PlaybackPill(
+                        player = activePlayer, playback = playback, muted = muted,
+                        onMute = { muted = !muted; touched++ },
+                        onTouch = { touched++ },
+                    )
+                }
+                ViewerToolbar(
+                    post = current,
+                    onBack = { nav.popBackStack() },
+                    onInfo = { info = true },
+                )
+            }
         }
 
         if (info) {
-            InfoSheet(
+            PostInfoSheet(
                 post = current,
                 searchQuery = feed?.query,
                 onDismiss = { info = false },
@@ -226,6 +265,152 @@ fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String,
             )
         }
     }
+}
+
+/** "#12345 · Danbooru · 3 / 120+": where you are, set just above the controls. */
+@Composable
+private fun PositionChip(post: Post, index: Int, total: Int, more: Boolean) {
+    val source = Graph.sources.get(post.sourceId)
+    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.55f), contentColor = Color.White) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (post.isAi) { AiBadge(); Spacer(Modifier.width(8.dp)) }
+            Text(
+                listOfNotNull("#${post.id}", source?.name, "$index / $total${if (more) "+" else ""}").joinToString("  ·  "),
+                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** The post's actions, as an M3 Expressive floating toolbar. */
+@Composable
+private fun ViewerToolbar(post: Post, onBack: () -> Unit, onInfo: () -> Unit) {
+    val context = LocalContext.current
+    val haptics = LocalHaptics.current
+    val favKeys by Graph.favorites.keys.collectAsState()
+    val fav = post.key in favKeys
+    var menu by remember { mutableStateOf(false) }
+    HorizontalFloatingToolbar(
+        expanded = true,
+        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(),
+    ) {
+        IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+        IconToggleButton(
+            checked = fav,
+            onCheckedChange = { haptics.toggle(Graph.favorites.toggle(post)) },
+            shapes = IconButtonDefaults.toggleableShapes(),
+            colors = IconButtonDefaults.iconToggleButtonColors(checkedContentColor = FavoritePink),
+        ) { Icon(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (fav) "Remove from favorites" else "Add to favorites") }
+        IconButton(onClick = { haptics.confirm(); Downloader.download(context, post) }, shapes = IconButtonDefaults.shapes()) {
+            Icon(Icons.Rounded.Download, "Download")
+        }
+        IconButton(onClick = onInfo, shapes = IconButtonDefaults.shapes()) { Icon(Icons.Rounded.Info, "Details") }
+        IconButton(onClick = { shareText(context, post.shareUrl()) }, shapes = IconButtonDefaults.shapes()) { Icon(Icons.Rounded.Share, "Share") }
+        Box {
+            IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) { Icon(Icons.Rounded.MoreVert, "More") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                val page = Graph.sources.get(post.sourceId)?.postPageUrl(post.id)
+                if (page != null) DropdownMenuItem(text = { Text("Open in browser") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) }, onClick = {
+                    menu = false; openUrl(context, page)
+                })
+                DropdownMenuItem(text = { Text("Copy file link") }, leadingIcon = { Icon(Icons.Rounded.Link, null) }, onClick = {
+                    menu = false; copyText(context, post.fileUrl ?: post.sampleUrl.orEmpty())
+                })
+                DropdownMenuItem(text = { Text("Copy tags") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = {
+                    menu = false; copyText(context, post.tags.joinToString(" "))
+                })
+            }
+        }
+    }
+}
+
+/** Live playback state of an [ExoPlayer], for Compose. */
+@Stable
+private class Playback {
+    var playing by mutableStateOf(false)
+    var buffering by mutableStateOf(false)
+    var position by mutableLongStateOf(0L)
+    var duration by mutableLongStateOf(0L)
+}
+
+@Composable
+private fun rememberPlayback(player: Player?): Playback {
+    val state = remember(player) { Playback() }
+    if (player == null) return state
+    DisposableEffect(player) {
+        fun sync() {
+            state.playing = player.isPlaying
+            state.buffering = player.playbackState == Player.STATE_BUFFERING
+            state.duration = player.duration.coerceAtLeast(0L)
+            state.position = player.currentPosition.coerceAtLeast(0L)
+        }
+        val listener = object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) = sync()
+        }
+        sync()
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    LaunchedEffect(player, state.playing) {
+        while (state.playing) {
+            state.position = player.currentPosition.coerceAtLeast(0L)
+            delay(200)
+        }
+    }
+    return state
+}
+
+/** Play/pause, a scrubber and mute, in a pill that sits above the toolbar. */
+@Composable
+private fun PlaybackPill(player: Player, playback: Playback, muted: Boolean, onMute: () -> Unit, onTouch: () -> Unit) {
+    val haptics = LocalHaptics.current
+    var scrub by remember { mutableFloatStateOf(-1f) }
+    val duration = playback.duration
+    val shown = if (scrub >= 0f) (scrub * duration).toLong() else playback.position
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = 6.dp,
+        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledIconButton(
+                onClick = {
+                    haptics.tick(); onTouch()
+                    if (player.isPlaying) player.pause() else {
+                        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+                        player.play()
+                    }
+                },
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(if (playback.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playback.playing) "Pause" else "Play")
+            }
+            Text(formatTime(shown), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 8.dp, end = 6.dp))
+            Slider(
+                value = if (duration > 0) (if (scrub >= 0f) scrub else playback.position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                onValueChange = { scrub = it; onTouch() },
+                onValueChangeFinished = {
+                    if (scrub >= 0f && duration > 0) player.seekTo((scrub * duration).toLong())
+                    scrub = -1f
+                },
+                enabled = duration > 0,
+                modifier = Modifier.weight(1f),
+            )
+            Text(formatTime(duration), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 6.dp, end = 4.dp))
+            IconToggleButton(
+                checked = muted,
+                onCheckedChange = { haptics.toggle(!muted); onMute() },
+                shapes = IconButtonDefaults.toggleableShapes(),
+            ) { Icon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, if (muted) "Unmute" else "Mute") }
+        }
+    }
+}
+
+private fun formatTime(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
 @Composable
@@ -252,17 +437,31 @@ private fun ImagePage(post: Post, settings: AppSettings, onTap: () -> Unit, onLo
     }
 }
 
+/**
+ * A video page. ExoPlayer's own controller is off: playback is driven from the bottom pill, so
+ * nothing of the player's sits under (or fights with) the app's controls. Tap toggles the
+ * controls; double-tap either side skips 10 seconds.
+ */
 @Composable
-private fun VideoPage(post: Post, active: Boolean, settings: AppSettings, onControllerVisible: (Boolean) -> Unit) {
+private fun VideoPage(
+    post: Post,
+    active: Boolean,
+    settings: AppSettings,
+    muted: Boolean,
+    onTap: () -> Unit,
+    onPlayer: (ExoPlayer) -> Unit,
+    onPlayerGone: (ExoPlayer) -> Unit,
+) {
     val url = post.playableUrl()
     if (!active || url == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }, contentAlignment = Alignment.Center) {
             AsyncImage(post.sampleUrl ?: post.previewUrl, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             if (url == null) Text("No playable file", color = Color.White)
         }
         return
     }
     val context = LocalContext.current
+    val haptics = LocalHaptics.current
     val player = remember(url) {
         val ds = OkHttpDataSource.Factory(Graph.api.client).setUserAgent(Graph.api.userAgent)
         ExoPlayer.Builder(context)
@@ -270,30 +469,73 @@ private fun VideoPage(post: Post, active: Boolean, settings: AppSettings, onCont
             .build().apply {
                 setMediaItem(MediaItem.fromUri(url))
                 repeatMode = Player.REPEAT_MODE_ONE
-                volume = if (settings.muted) 0f else 1f
+                volume = if (muted) 0f else 1f
                 prepare()
                 playWhenReady = settings.autoplay
             }
     }
+    LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(player, lifecycle) {
+        onPlayer(player)
         val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_PAUSE) player.pause() }
         lifecycle.addObserver(obs)
-        onDispose { lifecycle.removeObserver(obs); player.release() }
+        onDispose {
+            lifecycle.removeObserver(obs)
+            onPlayerGone(player)
+            player.release()
+        }
     }
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                this.player = player
-                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                keepScreenOn = true
-                setShowNextButton(false)
-                setShowPreviousButton(false)
-                setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> onControllerVisible(v == View.VISIBLE) })
+    val playback = rememberPlayback(player)
+    var skip by remember { mutableIntStateOf(0) }
+    var skipTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(skipTick) { if (skipTick > 0) { delay(650); skip = 0 } }
+
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    this.player = player
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    keepScreenOn = true
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        // Compose owns the touches; horizontal swipes still reach the pager.
+        Box(
+            Modifier.fillMaxSize().pointerInput(player) {
+                detectTapGestures(
+                    onTap = { onTap() },
+                    onDoubleTap = { at ->
+                        val forward = at.x > size.width / 2f
+                        val target = (player.currentPosition + if (forward) 10_000 else -10_000)
+                            .coerceIn(0L, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+                        player.seekTo(target)
+                        haptics.tick()
+                        skip = if (forward) 1 else -1
+                        skipTick++
+                    },
+                )
+            },
+        )
+        if (playback.buffering) LoadingIndicator(Modifier.align(Alignment.Center).size(56.dp), color = Color.White)
+        if (skip != 0) {
+            Surface(
+                shape = CircleShape, color = Color.Black.copy(alpha = 0.55f), contentColor = Color.White,
+                modifier = Modifier.align(if (skip > 0) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 40.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (skip > 0) Icons.Rounded.FastForward else Icons.Rounded.FastRewind, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("10s", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
             }
-        },
-        modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-    )
+        }
+    }
 }
 
 @Composable
@@ -316,8 +558,9 @@ private fun ImmersiveMode(hidden: Boolean) {
     }
 }
 
+/** A post's stats, source and grouped tags; tap a tag to search it. Shared by the viewer and the grids' radial menu. */
 @Composable
-private fun InfoSheet(post: Post, searchQuery: String?, onDismiss: () -> Unit, onSearch: (String) -> Unit) {
+fun PostInfoSheet(post: Post, searchQuery: String?, onDismiss: () -> Unit, onSearch: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dark = isDarkScheme()
@@ -332,6 +575,7 @@ private fun InfoSheet(post: Post, searchQuery: String?, onDismiss: () -> Unit, o
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Post #${post.id}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                if (post.isAi) { AiBadge(); Spacer(Modifier.width(6.dp)) }
                 RatingBadge(post.rating)
                 Spacer(Modifier.width(6.dp))
                 Text(post.rating.label, style = MaterialTheme.typography.labelLarge)

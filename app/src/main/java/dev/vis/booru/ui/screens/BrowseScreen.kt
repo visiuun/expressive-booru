@@ -73,6 +73,9 @@ import dev.vis.booru.data.FeedRegistry
 import dev.vis.booru.data.Source
 import dev.vis.booru.data.friendlyError
 import dev.vis.booru.ui.Routes
+import dev.vis.booru.ui.components.RadialMenuHost
+import dev.vis.booru.ui.components.rememberPostRadialItems
+import dev.vis.booru.ui.components.rememberRadialMenuState
 import dev.vis.booru.ui.components.EmptyView
 import dev.vis.booru.ui.components.LocalBottomInset
 import dev.vis.booru.ui.components.ErrorView
@@ -119,8 +122,11 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
     var confirmBulk by remember { mutableStateOf(false) }
     val bulk by BulkDownloader.state.collectAsState()
     val grid = rememberLazyStaggeredGridState()
+    val radial = rememberRadialMenuState()
+    var infoFor by remember { mutableStateOf<dev.vis.booru.data.Post?>(null) }
+    val radialItems = rememberPostRadialItems(onInfo = { infoFor = it })
 
-    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+    RadialMenuHost(radial, Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().statusBarsPadding().padding(start = if (root) 12.dp else 4.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
@@ -183,7 +189,8 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
                         blocked = err != null,
                         onLoadMore = { feed.loadMore() },
                         onOpen = { p -> nav.navigate(Routes.viewer(feed.key, p.key)) },
-                        onLongPress = { p -> toast(context, if (Graph.favorites.toggle(p)) "Added to favorites" else "Removed from favorites") },
+                        radial = radial,
+                        radialItems = radialItems,
                         state = grid,
                         contentPadding = PaddingValues(
                             start = 10.dp, end = 10.dp, top = 6.dp,
@@ -211,6 +218,15 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp + LocalBottomInset.current),
             ) { Icon(Icons.Rounded.KeyboardArrowUp, "Back to top") }
         }
+    }
+
+    infoFor?.let { p ->
+        PostInfoSheet(
+            post = p,
+            searchQuery = query.takeIf { !root },
+            onDismiss = { infoFor = null },
+            onSearch = { q -> infoFor = null; nav.navigate(Routes.results(p.sourceId, q)) },
+        )
     }
 
     if (confirmBulk) {

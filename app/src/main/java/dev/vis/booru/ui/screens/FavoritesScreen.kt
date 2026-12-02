@@ -30,7 +30,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
@@ -42,8 +41,10 @@ import dev.vis.booru.ui.Routes
 import dev.vis.booru.ui.components.EmptyView
 import dev.vis.booru.ui.components.LocalBottomInset
 import dev.vis.booru.ui.components.PostGrid
+import dev.vis.booru.ui.components.RadialMenuHost
+import dev.vis.booru.ui.components.rememberPostRadialItems
+import dev.vis.booru.ui.components.rememberRadialMenuState
 import dev.vis.booru.ui.components.SourceAvatar
-import dev.vis.booru.ui.toast
 import dev.vis.booru.ui.tokens
 
 /** Local favorites across every site, filterable by site and by tags ("tag -other"). */
@@ -64,7 +65,6 @@ fun filterFavorites(list: List<Favorite>, sourceId: String, query: String): List
 
 @Composable
 fun FavoritesScreen(nav: NavHostController, settings: AppSettings) {
-    val context = LocalContext.current
     val favorites by Graph.favorites.items.collectAsState()
     val sources by Graph.sources.items.collectAsState()
     var site by rememberSaveable { mutableStateOf("") }
@@ -76,6 +76,11 @@ fun FavoritesScreen(nav: NavHostController, settings: AppSettings) {
         sources.filter { it.id in ids }
     }
 
+    val radial = rememberRadialMenuState()
+    var infoFor by remember { mutableStateOf<Post?>(null) }
+    val radialItems = rememberPostRadialItems(onInfo = { infoFor = it })
+
+    RadialMenuHost(radial, Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Text("Favorites", style = MaterialTheme.typography.headlineMediumEmphasized, modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 12.dp))
         if (favorites.isNotEmpty()) {
@@ -111,7 +116,7 @@ fun FavoritesScreen(nav: NavHostController, settings: AppSettings) {
             }
         }
         when {
-            favorites.isEmpty() -> EmptyView("No favorites yet.\nTap the heart in the viewer, or long-press a thumbnail.", icon = Icons.Rounded.FavoriteBorder)
+            favorites.isEmpty() -> EmptyView("No favorites yet.\nTap the heart in the viewer, or long-press a thumbnail and drag to the heart.", icon = Icons.Rounded.FavoriteBorder)
             shown.isEmpty() -> EmptyView("No favorites match.")
             else -> PostGrid(
                 posts = shown,
@@ -121,9 +126,20 @@ fun FavoritesScreen(nav: NavHostController, settings: AppSettings) {
                 endReached = true,
                 onLoadMore = {},
                 onOpen = { p -> nav.navigate(Routes.viewer("${Routes.FAV_FEED}|$site|$query", p.key)) },
-                onLongPress = { p -> Graph.favorites.toggle(p); toast(context, "Removed from favorites") },
+                radial = radial,
+                radialItems = radialItems,
                 contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp + LocalBottomInset.current),
             )
         }
+    }
+    }
+
+    infoFor?.let { p ->
+        PostInfoSheet(
+            post = p,
+            searchQuery = null,
+            onDismiss = { infoFor = null },
+            onSearch = { q -> infoFor = null; nav.navigate(Routes.results(p.sourceId, q)) },
+        )
     }
 }

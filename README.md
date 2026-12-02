@@ -29,7 +29,7 @@ Rule34, Gelbooru, Danbooru, e621, yande.re, Konachan, Nozomi and more, in one ap
 2. **Pick a site**: tap the round avatar in the search bar. Choose **Everything** to browse every site at once, or a single site.
 3. **Search**: tap the search bar and start typing a tag. Suggestions show up as you type, coloured by type (artist, character, series…).
 4. **Open a post**: tap a thumbnail. Swipe left and right to go through results, pinch to zoom, tap **ⓘ** for the tags.
-5. **Keep things**: tap ♡ to favorite (or long-press a thumbnail), ⤓ to download, the bookmark to save a search.
+5. **Keep things**: tap ♡ to favorite, ⤓ to download, the bookmark to save a search. Or long-press a thumbnail, drag onto a slice of the radial menu and let go.
 
 ### Search examples
 
@@ -76,7 +76,7 @@ Tag names use underscores instead of spaces. Each site has its own tag names (`c
 - **Every major booru in one app**: Rule34, Gelbooru, Safebooru, Danbooru, e621, e926, yande.re, Konachan, Xbooru, TBIB, HypnoHub and Nozomi built in, plus **any other site** running Gelbooru, Danbooru, e621 or Moebooru software
 - **Everything**: browse or search **all your sites at once**. Results are mixed together and duplicates (the same image posted to several sites) are removed
 - **Tag search with suggestions** as you type, with post counts and colours for artists, characters, series, species and meta tags. Exclude tags with `-`, sort by newest, top score or random
-- **A grid that keeps each image's shape**, 1 to 5 columns, and endless scrolling. Long-press any thumbnail to favorite it
+- **A grid that keeps each image's shape**, 1 to 5 columns, and endless scrolling. Long-press any thumbnail for a radial menu: drag to favorite, download, details, share, open in browser or copy the link
 - **Full-screen viewer**: swipe through results (more load as you go), pinch and double-tap to zoom, **GIFs** and **videos** (webm, mp4) play inline, full-resolution or resized images
 - **Post details**: score, size, date, source link and tags grouped by type. Tap a tag to search it, or long-press it to add it to the current search, exclude it, blacklist it or copy it
 - **Download** single posts or **download everything** from a search (up to 3,000 posts), straight to your Downloads folder, named `[artist] - hash_site.ext`. Already downloaded posts are skipped next time

@@ -63,6 +63,7 @@ data class AppSettings(
     val activeSourceId: String = Presets.DEFAULT_ID,
     val saveHistory: Boolean = true,
     val autoUpdate: Boolean = true,
+    val haptics: Boolean = true,
 ) {
     val blacklistTags: Set<String> by lazy {
         blacklist.split(Regex("[\\s,]+")).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
@@ -96,6 +97,7 @@ class SettingsRepo(private val context: Context) {
         val active = stringPreferencesKey("active_source")
         val history = booleanPreferencesKey("save_history")
         val autoUpdate = booleanPreferencesKey("auto_update")
+        val haptics = booleanPreferencesKey("haptics")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -116,6 +118,7 @@ class SettingsRepo(private val context: Context) {
             activeSourceId = p[K.active] ?: Presets.DEFAULT_ID,
             saveHistory = p[K.history] ?: true,
             autoUpdate = p[K.autoUpdate] ?: true,
+            haptics = p[K.haptics] ?: true,
         )
     }
 
@@ -142,6 +145,7 @@ class SettingsRepo(private val context: Context) {
     suspend fun setActive(id: String) = context.dataStore.edit { it[K.active] = id }
     suspend fun setSaveHistory(v: Boolean) = context.dataStore.edit { it[K.history] = v }
     suspend fun setAutoUpdate(v: Boolean) = context.dataStore.edit { it[K.autoUpdate] = v }
+    suspend fun setHaptics(v: Boolean) = context.dataStore.edit { it[K.haptics] = v }
 
     suspend fun addToBlacklist(tag: String) = context.dataStore.edit { p ->
         val cur = AppSettings(blacklist = p[K.blacklist] ?: "").blacklistTags

@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -156,16 +157,19 @@ fun SettingsScreen(nav: NavHostController, s: AppSettings) {
             val accents = Accent.entries.filter { dyn || it != Accent.WALLPAPER }
             val current = if (!dyn && s.accent == Accent.WALLPAPER) Accent.LILAC else s.accent
             SettingsGroup("Look & feel", m) {
-                SettingsBlock("Theme", null, Icons.Rounded.Palette, MaterialShapes.Sunny, 0, 3) {
+                SettingsBlock("Theme", null, Icons.Rounded.Palette, MaterialShapes.Sunny, 0, 4) {
                     ConnectedChoice(ThemeMode.entries, s.themeMode, { it.name.lowercase().replaceFirstChar(Char::uppercase) }, { v -> scope.launch { repo.setTheme(v) } }, Modifier.fillMaxWidth())
                 }
-                SettingsBlock("Accent colour", current.label, Icons.Rounded.ColorLens, MaterialShapes.Clover4Leaf, 1, 3) {
+                SettingsBlock("Accent colour", current.label, Icons.Rounded.ColorLens, MaterialShapes.Clover4Leaf, 1, 4) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         accents.forEach { a -> AccentSwatch(a, a == current) { scope.launch { repo.setAccent(a) } } }
                     }
                 }
-                SettingsSwitch("OLED black", "Pure black backgrounds in dark mode", Icons.Rounded.DarkMode, MaterialShapes.Cookie12Sided, 2, 3, s.oled) {
+                SettingsSwitch("OLED black", "Pure black backgrounds in dark mode", Icons.Rounded.DarkMode, MaterialShapes.Cookie12Sided, 2, 4, s.oled) {
                     scope.launch { repo.setOled(it) }
+                }
+                SettingsSwitch("Haptic feedback", "Light taps for menus, toggles and the radial menu", Icons.Rounded.Vibration, MaterialShapes.SoftBurst, 3, 4, s.haptics) {
+                    scope.launch { repo.setHaptics(it) }
                 }
             }
         }

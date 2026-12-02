@@ -122,6 +122,9 @@ data class Post(
     val isGif: Boolean get() = extension == "gif"
     val isAnimated: Boolean get() = isVideo || isGif || "animated" in tags
 
+    /** Made or assisted by an image generator, by whichever tag the site uses for it. */
+    val isAi: Boolean get() = tags.any { isAiTag(it) }
+
     val aspect: Float get() = if (width > 0 && height > 0) (width.toFloat() / height).coerceIn(0.33f, 3f) else 1f
 
     val artists: List<String>
@@ -139,6 +142,20 @@ data class Post(
 
     companion object {
         val VIDEO_EXT = setOf("mp4", "webm", "mov", "m4v", "mkv")
+
+        /**
+         * Danbooru/yande.re use "ai-generated", Gelbooru-likes and e621 "ai_generated"; some add
+         * the tool's name instead or as well.
+         */
+        private val AI_TAGS = setOf(
+            "ai_generated", "ai_assisted", "ai_art", "ai_created", "ai_image", "ai_artwork", "ai_upscaled",
+            "stable_diffusion", "novelai", "nai_diffusion", "midjourney", "dall-e", "dall_e", "niji_journey",
+        )
+
+        fun isAiTag(tag: String): Boolean {
+            val t = tag.lowercase().replace('-', '_').replace(' ', '_')
+            return t in AI_TAGS || t.startsWith("ai_generated") || t.startsWith("ai_assisted")
+        }
         private val IGNORED_ARTIST_TAGS = setOf("artist_request", "unknown_artist", "anonymous_artist", "conditional_dnp", "sound_warning", "third-party_edit", "avoid_posting")
     }
 }

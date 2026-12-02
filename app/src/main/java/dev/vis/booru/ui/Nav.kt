@@ -120,9 +120,11 @@ fun AppNavHost(nav: NavHostController, settings: AppSettings) {
     val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val scale = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
 
+    val haptics = rememberHaptics(settings.haptics)
+
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalBottomInset provides bottomInset) {
+            CompositionLocalProvider(LocalBottomInset provides bottomInset, LocalHaptics provides haptics) {
                 NavHost(
                     navController = nav,
                     startDestination = Routes.BROWSE,

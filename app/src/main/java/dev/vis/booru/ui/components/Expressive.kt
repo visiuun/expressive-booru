@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
+import dev.vis.booru.ui.LocalHaptics
 
 /*
  * The Expressive Weather design language, shared by every screen: floating pill navigation,
@@ -102,8 +103,9 @@ private fun PillNavButton(item: PillNavItem) {
         if (item.selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
         MaterialTheme.motionScheme.defaultEffectsSpec(), label = "pillFg",
     )
+    val haptics = LocalHaptics.current
     Surface(
-        onClick = item.onClick,
+        onClick = { if (!item.selected) haptics.tick(); item.onClick() },
         shape = CircleShape,
         color = bg,
         contentColor = fg,
@@ -231,14 +233,16 @@ fun SettingsSwitch(
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
-    SettingsItemSurface(index, count, onClick = { onChange(!checked) }) {
+    val haptics = LocalHaptics.current
+    val change: (Boolean) -> Unit = { haptics.toggle(it); onChange(it) }
+    SettingsItemSurface(index, count, onClick = { change(!checked) }) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             RowLead(icon, shape, null)
             RowText(title, subtitle, Modifier.weight(1f))
             Spacer(Modifier.width(12.dp))
             Switch(
                 checked = checked,
-                onCheckedChange = onChange,
+                onCheckedChange = change,
                 thumbContent = if (checked) ({ Icon(Icons.Rounded.Check, null, Modifier.size(SwitchDefaults.IconSize)) }) else null,
             )
         }
@@ -299,11 +303,12 @@ fun SettingsBlock(
 /** Connected button group for a single choice. */
 @Composable
 fun <T> ConnectedChoice(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    val haptics = LocalHaptics.current
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { i, o ->
             ToggleButton(
                 checked = o == selected,
-                onCheckedChange = { onSelect(o) },
+                onCheckedChange = { if (o != selected) haptics.tick(); onSelect(o) },
                 shapes = when (i) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()

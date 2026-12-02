@@ -3,7 +3,8 @@ package dev.vis.booru.ui.components
 import androidx.compose.material.icons.rounded.AllInclusive
 import dev.vis.booru.data.Everything
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,10 +54,11 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -138,6 +141,14 @@ fun EmptyView(message: String, modifier: Modifier = Modifier, icon: ImageVector 
     }
 }
 
+/** White "AI" tag for generated posts, shaped like [RatingBadge] so the two sit together. */
+@Composable
+fun AiBadge(modifier: Modifier = Modifier) {
+    Surface(color = Color.White, contentColor = Color.Black, shape = MaterialTheme.shapes.extraSmall, modifier = modifier.semantics { contentDescription = "AI-generated" }) {
+        Text("AI", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp).clearAndSetSemantics {})
+    }
+}
+
 @Composable
 fun RatingBadge(rating: Rating, modifier: Modifier = Modifier) {
     Surface(color = ratingColor(rating), contentColor = Color.White, shape = MaterialTheme.shapes.extraSmall, modifier = modifier) {
@@ -178,10 +189,11 @@ fun PostThumb(
     settings: AppSettings,
     favorite: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    radial: RadialMenuState,
+    radialItems: (Post) -> List<RadialItem>,
 ) {
-    val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
+    val interaction = remember { MutableInteractionSource() }
     val url = if (settings.hdThumbs && !post.isVideo) post.sampleUrl ?: post.previewUrl else post.previewUrl ?: post.sampleUrl
     val ratio = if (settings.staggered) post.aspect else 1f
     Box(
@@ -190,7 +202,8 @@ fun PostThumb(
             .aspectRatio(ratio)
             .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .combinedClickable(onClick = onClick, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() }),
+            .indication(interaction, ripple())
+            .radialMenuTrigger(radial, interaction, onTap = onClick, tapLabel = "Open", items = { radialItems(post) }),
     ) {
         AsyncImage(
             // Explicit cache key so the viewer can show this exact bitmap as its placeholder.
@@ -201,6 +214,7 @@ fun PostThumb(
         )
         Row(Modifier.align(Alignment.TopStart).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (settings.showRating && post.rating != Rating.UNKNOWN) RatingBadge(post.rating)
+            if (post.isAi) AiBadge()
         }
         Row(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             when {
@@ -230,9 +244,11 @@ fun PostGrid(
     endReached: Boolean,
     onLoadMore: () -> Unit,
     onOpen: (Post) -> Unit,
+    /** Long-press opens this radial menu with the post's actions. */
+    radial: RadialMenuState,
+    radialItems: (Post) -> List<RadialItem>,
     /** True while the last page failed; stops auto-loading until the user retries. */
     blocked: Boolean = false,
-    onLongPress: (Post) -> Unit,
     modifier: Modifier = Modifier,
     state: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
     contentPadding: PaddingValues = PaddingValues(10.dp),
@@ -258,7 +274,7 @@ fun PostGrid(
         modifier = modifier.fillMaxSize(),
     ) {
         items(posts, key = { it.key }, contentType = { "post" }) { p ->
-            PostThumb(p, settings, p.key in favorites, onClick = { onOpen(p) }, onLongClick = { onLongPress(p) })
+            PostThumb(p, settings, p.key in favorites, onClick = { onOpen(p) }, radial = radial, radialItems = radialItems)
         }
         if (loadingMore) item(span = StaggeredGridItemSpan.FullLine) { InlineLoading() }
         else if (footer != null) item(span = StaggeredGridItemSpan.FullLine) { footer() }
