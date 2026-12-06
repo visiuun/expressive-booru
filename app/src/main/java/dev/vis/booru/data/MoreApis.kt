@@ -165,7 +165,9 @@ internal class Custom(private val api: BooruApi) {
     suspend fun page(source: Source, query: String, cursor: String?, limit: Int): PostPage {
         val c = source.custom ?: throw ApiException("${source.name} has no API settings yet. Edit the site to fill them in.")
         val page = cursor?.toIntOrNull() ?: 0
-        val root = AppJson.parseToJsonElement(api.get(source, CustomApi.fill(c.postsUrl, source, tags = query, page = page, limit = limit)))
+        val body = api.get(source, CustomApi.fill(c.postsUrl, source, tags = query, page = page, limit = limit))
+        AutoSetup.notJson(body)?.let { throw ApiException("$it.") }
+        val root = runCatching { AppJson.parseToJsonElement(body) }.getOrElse { throw ApiException("${source.name} didn't send JSON: ${body.trim().take(80)}") }
         if (root is JsonObject && (root.str("success") == "false" || root.str("error") != null)) {
             throw ApiException(root.str("message") ?: root.str("reason") ?: root.str("error") ?: "Request failed")
         }

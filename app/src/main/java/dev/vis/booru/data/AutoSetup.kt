@@ -55,9 +55,9 @@ class AutoSetup(private val api: BooruApi) {
             else -> "Filled in from the docs' layout"
         }
         val check = when {
-            posts == null -> " Couldn't reach the site to check it: ${sample.exceptionOrNull()?.let(::friendlyError) ?: "no response"}."
-            posts == 0 -> " The site answered but no posts were found yet; check the post list path and fields."
-            else -> " and checked against the site: got $posts posts."
+            posts == null -> ". Couldn't check it against the site: ${(sample.exceptionOrNull()?.let(::friendlyError) ?: "no response").trimEnd('.')}."
+            posts == 0 -> ". The site answered but no posts were found yet; check the post list path and fields."
+            else -> ", and checked against the site: got $posts posts."
         }
         val hint = betterType?.let { " This looks like ${it.label} software, which the built-in ${it.label} type supports fully." }.orEmpty()
         return Result(checked, base, betterType, usedAi, posts, how + check + hint)
@@ -139,7 +139,7 @@ class AutoSetup(private val api: BooruApi) {
     private suspend fun sample(s: Source): Pair<String, JsonObject> {
         val c = s.custom!!
         val body = api.get(s, CustomApi.fill(c.postsUrl, s, page = 0, limit = 5)).trim()
-        if (body.startsWith("<")) throw ApiException("The site answered in XML; Custom needs a JSON URL (Gelbooru-style sites want &json=1)")
+        notJson(body)?.let { throw ApiException(it) }
         val root = AppJson.parseToJsonElement(body)
         for (path in listOf(c.postsPath) + LIST_PATHS) {
             val list = (Custom.at(root, path) ?: root.takeIf { path.isEmpty() }) as? JsonArray ?: continue
@@ -171,6 +171,16 @@ class AutoSetup(private val api: BooruApi) {
     }
 
     companion object {
+        /** Why a response that should be JSON isn't, in words; null when it is JSON. */
+        fun notJson(body: String): String? {
+            val t = body.trimStart()
+            if (!t.startsWith("<")) return null
+            val head = t.take(600).lowercase()
+            return if ("<html" in head || "<!doctype" in head)
+                "The site sent a web page instead of API data. It may need you to sign in, or it may be blocking apps"
+            else "The site answered in XML; Custom needs a JSON URL (Gelbooru-style sites want &json=1)"
+        }
+
         private val BASE_URL = Regex("https?://[a-z0-9.-]+\\.[a-z]{2,}", RegexOption.IGNORE_CASE)
         private val JSON_OBJECT = Regex("\\{[\\s\\S]*\\}")
         private val LIST_PATHS = listOf("", "posts", "post", "images", "data", "results", "items")

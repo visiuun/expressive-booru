@@ -1,0 +1,18 @@
+package dev.vis.booru.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NotJsonTest {
+    @Test fun jsonPasses() = assertNull(AutoSetup.notJson("""  [{"id": 1}]"""))
+
+    @Test fun webPagesAreNamedAsSuch() {
+        assertTrue(AutoSetup.notJson("<!DOCTYPE html><html><title>Just a moment...</title>")!!.contains("web page"))
+        assertTrue(AutoSetup.notJson("\n<html lang=\"en\"><body>Login</body></html>")!!.contains("web page"))
+    }
+
+    @Test fun xmlIsNamedAsXml() =
+        assertEquals(true, AutoSetup.notJson("""<?xml version="1.0"?><posts count="3"></posts>""")?.contains("XML"))
+}
