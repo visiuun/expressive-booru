@@ -81,6 +81,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import dev.vis.booru.Graph
 import dev.vis.booru.data.ApiType
+import androidx.compose.material.icons.rounded.AutoAwesome
+import dev.vis.booru.data.AutoSetup
 import dev.vis.booru.data.CustomApi
 import dev.vis.booru.data.AppSettings
 import dev.vis.booru.data.FeedRegistry
@@ -129,6 +131,48 @@ fun SourcesScreen(nav: NavHostController, settings: AppSettings) {
             )
         }
     }
+}
+
+/** Paste a site's API docs; [AutoSetup] fills in the Custom settings and checks them against the site. */
+@Composable
+private fun PasteDocsDialog(apiUrl: String, onDismiss: () -> Unit, onDone: (AutoSetup.Result) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var docs by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val setup = remember { AutoSetup(Graph.api) }
+    AlertDialog(
+        onDismissRequest = { if (!working) onDismiss() },
+        icon = { Icon(Icons.Rounded.AutoAwesome, null) },
+        title = { Text("Set up from documentation") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Paste the site's API documentation. On-device AI (Gemini Nano, where your phone has it) reads it, then the settings are checked against a few real posts. Nothing is sent anywhere but the site itself.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    docs, { docs = it; error = null }, label = { Text("API documentation") },
+                    enabled = !working, minLines = 6, maxLines = 12,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (working) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = docs.isNotBlank() && !working, onClick = {
+                working = true; error = null
+                scope.launch {
+                    runCatching { setup.run(docs, apiUrl) }
+                        .onSuccess(onDone)
+                        .onFailure { error = friendlyError(it) }
+                    working = false
+                }
+            }) { Text(if (working) "Setting up…" else "Set up") }
+        },
+        dismissButton = { TextButton(enabled = !working, onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Every knob of a Custom site: URL templates, where things are in the JSON, and a few starting points. */
@@ -318,6 +362,8 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
     var user by remember { mutableStateOf(existing?.user ?: "") }
     var key by remember { mutableStateOf(existing?.apiKey ?: "") }
     var custom by remember { mutableStateOf(existing?.custom ?: CustomApi()) }
+    var docsDialog by remember { mutableStateOf(false) }
+    var setupNote by remember { mutableStateOf<AutoSetup.Result?>(null) }
     var showKey by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -405,7 +451,22 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (type == ApiType.CUSTOM) CustomApiEditor(custom) { custom = it }
+            if (type == ApiType.CUSTOM) {
+                Button(onClick = { docsDialog = true }, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Icon(Icons.Rounded.AutoAwesome, null); Spacer(Modifier.width(8.dp)); Text("Set up from documentation")
+                }
+                setupNote?.let { res ->
+                    Text(
+                        res.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if ((res.posts ?: 0) > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    )
+                    res.betterType?.let { better ->
+                        OutlinedButton(onClick = { type = better; setupNote = null }, shapes = ButtonDefaults.shapes()) { Text("Use the built-in ${better.label} type") }
+                    }
+                }
+                CustomApiEditor(custom) { custom = it }
+            }
             if (type == ApiType.GELBOORU) {
                 Text(
                     "Tip: on the options page you can copy the whole “&api_key=…&user_id=…” line and paste it into the API key field.",
@@ -449,6 +510,20 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (docsDialog) {
+        PasteDocsDialog(
+            apiUrl = apiUrl,
+            onDismiss = { docsDialog = false },
+            onDone = { res ->
+                custom = res.config
+                apiUrl = res.apiUrl
+                if (name.isBlank()) name = runCatching { java.net.URI(res.apiUrl).host.removePrefix("www.").removePrefix("api.") }.getOrDefault("")
+                setupNote = res
+                docsDialog = false
+            },
+        )
     }
 
     if (confirmDelete && existing != null) {

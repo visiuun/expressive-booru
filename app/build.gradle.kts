@@ -22,8 +22,8 @@ android {
         applicationId = "dev.vis.expressivebooru"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.3.4"
+        versionCode = 10
+        versionName = "1.3.5"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -108,6 +108,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // On-device Gemini Nano for "Set up from documentation"; unused on phones without AICore.
+    implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
 
     implementation("androidx.media3:media3-exoplayer:1.7.1")
     implementation("androidx.media3:media3-ui:1.7.1")

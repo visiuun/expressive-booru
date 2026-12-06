@@ -14,3 +14,8 @@
 -keepclassmembers class <2>$<3> { kotlinx.serialization.KSerializer serializer(...); }
 -if @kotlinx.serialization.Serializable class **
 -keepclasseswithmembers class <1> { kotlinx.serialization.KSerializer serializer(...); }
+
+# ML Kit (Gemini Nano via the Prompt API) finds its parts by reflection: keep their no-arg constructors.
+-keep class com.google.mlkit.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+-keepclassmembers class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
