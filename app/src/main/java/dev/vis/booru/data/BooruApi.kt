@@ -61,6 +61,7 @@ class BooruApi(cacheDir: File) {
             ApiType.NOZOMI -> return nozomi.page(source, tags, cursor, limit)
             ApiType.PHILOMENA -> return philomena.page(source, tags, cursor, limit)
             ApiType.SHIMMIE -> return shimmie.page(source, tags, cursor, limit)
+            ApiType.CUSTOM -> return custom.page(source, tags, cursor, limit)
             else -> Unit
         }
         val trimmed = tags.trim()
@@ -75,7 +76,7 @@ class BooruApi(cacheDir: File) {
             ApiType.DANBOORU -> "${source.apiUrl}/posts.json?limit=$limit&page=$danPage&tags=$q" + danAuth(source)
             ApiType.E621 -> "${source.apiUrl}/posts.json?limit=$limit&page=$danPage&tags=$q"
             ApiType.MOEBOORU -> "${source.apiUrl}/post.json?api_version=2&include_tags=1&limit=$limit&page=${pageNo + 1}&tags=$q" + moeAuth(source)
-            ApiType.NOZOMI, ApiType.PHILOMENA, ApiType.SHIMMIE -> error("unreachable")
+            ApiType.NOZOMI, ApiType.PHILOMENA, ApiType.SHIMMIE, ApiType.CUSTOM -> error("unreachable")
         }
         val body = try {
             get(source, url)
@@ -108,7 +109,7 @@ class BooruApi(cacheDir: File) {
         val tokens = tags.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.trimStart('-', '~') }
         return when (type) {
             // Moebooru has no page cap and a low tag limit an extra id: tag could break.
-            ApiType.MOEBOORU, ApiType.NOZOMI, ApiType.PHILOMENA, ApiType.SHIMMIE -> false
+            ApiType.MOEBOORU, ApiType.NOZOMI, ApiType.PHILOMENA, ApiType.SHIMMIE, ApiType.CUSTOM -> false
             // Order changers: order:/sort:, Danbooru ordfav:/ordpool:/random:, e621 randseed:.
             else -> tokens.none { t -> ORDER_PREFIXES.any { t.startsWith(it) } } &&
                 // Gelbooru pages with an extra id:< tag, which would clash with the user's own id: range.
@@ -143,6 +144,7 @@ class BooruApi(cacheDir: File) {
     private val nozomi = Nozomi(this)
     private val philomena = Philomena(this)
     private val shimmie = Shimmie(this)
+    private val custom = Custom(this)
 
     suspend fun autocomplete(source: Source, term: String): List<TagSuggestion> {
         val t = term.trim()
@@ -160,6 +162,7 @@ class BooruApi(cacheDir: File) {
             ApiType.NOZOMI -> return nozomi.autocomplete(t)
             ApiType.PHILOMENA -> return runCatching { philomena.autocomplete(source, t) }.getOrDefault(emptyList())
             ApiType.SHIMMIE -> return runCatching { shimmie.autocomplete(source, t) }.getOrDefault(emptyList())
+            ApiType.CUSTOM -> return runCatching { custom.autocomplete(source, t) }.getOrDefault(emptyList())
         }
         val root = runCatching { AppJson.parseToJsonElement(get(source, url)) }.getOrNull() as? JsonArray ?: return emptyList()
         return root.mapNotNull { it as? JsonObject }.mapNotNull { o ->
@@ -186,6 +189,9 @@ class BooruApi(cacheDir: File) {
             val who = source.user.ifBlank { "anonymous" }
             b.header("User-Agent", "ExpressiveBooru/${BuildConfig.VERSION_NAME} (by $who on e621)")
             if (source.hasAuth) b.header("Authorization", Credentials.basic(source.user, source.apiKey))
+        }
+        if (source.type == ApiType.CUSTOM && source.custom?.basicAuth == true && source.hasAuth) {
+            b.header("Authorization", Credentials.basic(source.user, source.apiKey))
         }
         val req = b.build()
         var attempt = 0

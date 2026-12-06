@@ -73,7 +73,7 @@ Tag names use underscores instead of spaces. Each site has its own tag names (`c
   </tr>
 </table>
 
-- **Every major booru in one app**: 20 sites built in (see below), each with its own icon, an on/off switch and drag-to-reorder, plus **any other site** running Gelbooru, Danbooru, e621, Moebooru, Philomena or Shimmie software
+- **Every major booru in one app**: 20 sites built in (see below), each with its own icon, an on/off switch and drag-to-reorder, plus **any other site** running Gelbooru, Danbooru, e621, Moebooru, Philomena or Shimmie software, or any JSON API through a fully configurable **Custom** type
 - **Everything**: browse or search **all your sites at once**. Results are mixed together and duplicates (the same image posted to several sites) are removed
 - **Tag search with suggestions** as you type, with post counts and colours for artists, characters, series, species and meta tags. Exclude tags with `-`, sort by newest, top score or random
 - **A grid that keeps each image's shape**, 1 to 5 columns, and endless scrolling. Long-press any thumbnail for a radial menu: drag to favorite, download, details, share, open in browser or copy the link
@@ -120,6 +120,8 @@ Danbooru and e621 work the same way: your **username** and the **API key** from 
 ### Add another site
 
 **Settings → Sites & API keys → Add a site**. Give it a name, pick its software (Gelbooru 0.2, Danbooru, e621, Moebooru, Philomena or Shimmie), enter its address and tap **Test**.
+
+For anything else with a JSON API, pick **Custom**: fill in the URL to search with (placeholders like `{tags}`, `{page}` and `{limit}`) and where each field sits in the response (dot paths like `files.original.url`). The **Start from** buttons fill in a Danbooru-, Gelbooru-, Moebooru- or e621-style layout to adjust.
 
 ## Install
 

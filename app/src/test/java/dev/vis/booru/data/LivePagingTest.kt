@@ -143,4 +143,33 @@ class LivePagingTest {
         println("nozomi $query: site lists $expected, app paged ${got.size} (${got.toSet().size} unique)")
         assertTrue(got.toSet().size == got.size && got.size >= expected * 0.97 && got.size <= expected)
     }
+
+    @Test
+    fun customTemplatesMatchTheSite() = runBlocking {
+        assumeTrue(System.getenv("LIVE_SITES") == "1")
+        // Each "Start from" template, pointed at a real site, must page the same posts the site counts.
+        val templates = CustomApi.templates.toMap()
+        val cases: List<Triple<Source, String, suspend () -> Int>> = listOf(
+            Triple(Source("c-dan", "Custom Danbooru", ApiType.CUSTOM, "https://danbooru.donmai.us", custom = templates["Danbooru-like"]),
+                "hatsune_miku bunny_ears rating:g") { danbooruCount("hatsune_miku bunny_ears rating:g") },
+            Triple(Source("c-gel", "Custom Safebooru", ApiType.CUSTOM, "https://safebooru.org", custom = templates["Gelbooru-like"]),
+                "hatsune_miku bunny_ears") { xmlCount(site("safebooru"), "hatsune_miku bunny_ears") },
+            Triple(Source("c-moe", "Custom yande.re", ApiType.CUSTOM, "https://yande.re", custom = templates["Moebooru-like"]),
+                "hatsune_miku bunny_ears") { xmlCount(site("yandere"), "hatsune_miku bunny_ears") },
+            Triple(Source("c-e6", "Custom e926", ApiType.CUSTOM, "https://e926.net", custom = templates["e621-like"]),
+                "hatsune_miku") { e621Count(site("e926"), "hatsune_miku") },
+        )
+        val failures = mutableListOf<String>()
+        for ((s, query, count) in cases) {
+            val expected = count()
+            val ids = walk(s, query)
+            val ok = ids.toSet().size == ids.size && ids.size >= expected * 0.97 && ids.size <= expected
+            if (!ok) failures += s.name
+            val sample = api.posts(s, query, limit = 1).firstOrNull()
+            println("%-17s site says %4d, custom paged %4d  sample: %s".format(s.name, expected, ids.size,
+                sample?.let { "file=${it.fileUrl?.takeLast(30)} tags=${it.tags.size} rating=${it.rating} ${it.width}x${it.height}" }))
+            assertTrue("${s.name} sample post is incomplete", sample != null && sample.fileUrl != null && sample.tags.isNotEmpty() && sample.width > 0)
+        }
+        assertTrue("Custom paging fell short on: $failures", failures.isEmpty())
+    }
 }

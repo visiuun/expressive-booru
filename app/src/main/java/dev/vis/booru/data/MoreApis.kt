@@ -158,3 +158,114 @@ internal class Shimmie(private val api: BooruApi) {
         private val ATTR = Regex("(\\w+)=(?:'([^']*)'|\"([^\"]*)\")")
     }
 }
+
+/** A [ApiType.CUSTOM] site: everything comes from the site's [CustomApi] description. */
+internal class Custom(private val api: BooruApi) {
+
+    suspend fun page(source: Source, query: String, cursor: String?, limit: Int): PostPage {
+        val c = source.custom ?: throw ApiException("${source.name} has no API settings yet. Edit the site to fill them in.")
+        val page = cursor?.toIntOrNull() ?: 0
+        val root = AppJson.parseToJsonElement(api.get(source, CustomApi.fill(c.postsUrl, source, tags = query, page = page, limit = limit)))
+        if (root is JsonObject && (root.str("success") == "false" || root.str("error") != null)) {
+            throw ApiException(root.str("message") ?: root.str("reason") ?: root.str("error") ?: "Request failed")
+        }
+        // A bare list counts too: Gelbooru.com wraps posts in {"post": [...]}, Safebooru doesn't.
+        val items = when (val list = at(root, c.postsPath) ?: root.takeIf { it is JsonArray }) {
+            is JsonArray -> list.mapNotNull { it as? JsonObject }
+            is JsonObject -> listOf(list) // some APIs return a lone post unwrapped
+            else -> emptyList()
+        }
+        val posts = items.mapNotNull { parse(source, c, it) }
+        // Only an empty page ends it; short pages happen when a site hides posts.
+        return PostPage(posts, if (items.isEmpty()) null else "${page + 1}")
+    }
+
+    private fun parse(src: Source, c: CustomApi, o: JsonObject): Post? {
+        fun s(path: String) = if (path.isBlank()) null else (at(o, path) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
+        fun url(path: String) = s(path)?.let {
+            when {
+                it.startsWith("//") -> "https:$it"
+                it.startsWith("/") -> src.apiUrl + it
+                else -> it
+            }
+        }
+        val id = s(c.idField)?.toLongOrNull() ?: return null
+        val file = url(c.fileField)
+        val preview = url(c.previewField) ?: url(c.sampleField) ?: file
+        if (file == null && preview == null) return null
+        val (tags, groups) = tags(at(o, c.tagsField))
+        val rating = s(c.ratingField)?.lowercase()
+        return Post(
+            sourceId = src.id, id = id,
+            previewUrl = preview, sampleUrl = url(c.sampleField), fileUrl = file,
+            width = s(c.widthField)?.toDoubleOrNull()?.toInt() ?: 0,
+            height = s(c.heightField)?.toDoubleOrNull()?.toInt() ?: 0,
+            rating = when (rating) {
+                "g", "general", "s", "safe" -> Rating.GENERAL
+                "sensitive" -> Rating.SENSITIVE
+                "q", "questionable" -> Rating.QUESTIONABLE
+                "e", "explicit" -> Rating.EXPLICIT
+                else -> Rating.UNKNOWN
+            },
+            score = s(c.scoreField)?.toDoubleOrNull()?.toInt(),
+            tags = tags, tagGroups = groups,
+            source = s(c.sourceField), md5 = s(c.md5Field),
+            ext = s(c.extField) ?: file?.substringBefore('?')?.substringAfterLast('.', "")?.ifBlank { null },
+            createdAt = s(c.createdField)?.let { v ->
+                v.toLongOrNull() ?: runCatching { OffsetDateTime.parse(v).toEpochSecond() }.getOrNull()
+            },
+        )
+    }
+
+    /** Tags as a space separated string, an array of names, or an object of arrays keyed by category. */
+    private fun tags(el: kotlinx.serialization.json.JsonElement?): Pair<List<String>, Map<TagCategory, List<String>>?> = when (el) {
+        is JsonPrimitive -> (el.contentOrNull.orEmpty().split(' ').filter { it.isNotBlank() }) to null
+        is JsonArray -> el.mapNotNull { e -> (e as? JsonPrimitive)?.contentOrNull ?: (e as? JsonObject)?.let { it.str("name") ?: it.str("tag") } }
+            .map { it.replace(' ', '_') } to null
+        is JsonObject -> {
+            val groups = el.entries.mapNotNull { (k, v) ->
+                val names = (v as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                if (names.isEmpty()) null else category(k) to names
+            }.groupBy({ it.first }, { it.second }).mapValues { it.value.flatten() }.toSortedMap(compareBy { it.ordinal })
+            groups.values.flatten() to groups.ifEmpty { null }
+        }
+        else -> emptyList<String>() to null
+    }
+
+    private fun category(k: String) = when (k.lowercase()) {
+        "artist", "artists" -> TagCategory.ARTIST
+        "copyright", "copyrights", "series" -> TagCategory.COPYRIGHT
+        "character", "characters" -> TagCategory.CHARACTER
+        "species" -> TagCategory.SPECIES
+        "meta", "metadata" -> TagCategory.META
+        "general", "tags" -> TagCategory.GENERAL
+        else -> TagCategory.OTHER
+    }
+
+    suspend fun autocomplete(source: Source, term: String): List<TagSuggestion> {
+        val c = source.custom ?: return emptyList()
+        if (c.autocompleteUrl.isBlank()) return emptyList()
+        val root = AppJson.parseToJsonElement(api.get(source, CustomApi.fill(c.autocompleteUrl, source, term = term)))
+        val list = at(root, c.autocompletePath) as? JsonArray ?: return emptyList()
+        return list.mapNotNull { it as? JsonObject }.mapNotNull { o ->
+            val name = (at(o, c.autocompleteNameField) as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val count = if (c.autocompleteCountField.isBlank()) null else (at(o, c.autocompleteCountField) as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt()
+            TagSuggestion(name.replace(' ', '_'), count, null)
+        }.take(12)
+    }
+
+    companion object {
+        /** Follow a dot path ("file.url", "media.0.src"); a blank path is the element itself. */
+        fun at(el: kotlinx.serialization.json.JsonElement?, path: String): kotlinx.serialization.json.JsonElement? {
+            var cur = el
+            for (part in path.split('.').filter { it.isNotBlank() }) {
+                cur = when (cur) {
+                    is JsonObject -> cur[part]
+                    is JsonArray -> part.toIntOrNull()?.let { cur.getOrNull(it) }
+                    else -> null
+                } ?: return null
+            }
+            return cur
+        }
+    }
+}

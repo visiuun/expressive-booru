@@ -16,7 +16,9 @@ enum class ApiType(val label: String) {
     /** Derpibooru, Furbooru, Ponybooru… Tags have spaces and are comma separated in searches. */
     PHILOMENA("Philomena"),
     /** Shimmie2 (Rule34.paheal) through its Danbooru-style XML API. */
-    SHIMMIE("Shimmie");
+    SHIMMIE("Shimmie"),
+    /** Anything else with a JSON API: URL templates and field paths are set per site ([CustomApi]). */
+    CUSTOM("Custom");
 
     /** Meta tag that sorts by score / randomly on this API family (Nozomi only knows "popular"). */
     val scoreSort get() = when (this) { GELBOORU -> "sort:score"; NOZOMI -> "order:popular"; SHIMMIE -> "order:score_desc"; else -> "order:score" }
@@ -27,7 +29,7 @@ enum class ApiType(val label: String) {
 
     val userLabel get() = when (this) {
         GELBOORU -> "User ID"
-        DANBOORU, E621, MOEBOORU, NOZOMI, PHILOMENA, SHIMMIE -> "Username"
+        DANBOORU, E621, MOEBOORU, NOZOMI, PHILOMENA, SHIMMIE, CUSTOM -> "Username"
     }
     val keyLabel get() = when (this) {
         MOEBOORU -> "Password hash"
@@ -73,6 +75,8 @@ data class Source(
     val needsAuth: Boolean = false,
     /** Switched-off sites stay in the list but are left out of browsing and Everything. */
     val enabled: Boolean = true,
+    /** How to talk to a [ApiType.CUSTOM] site. */
+    val custom: CustomApi? = null,
 ) {
     val web: String get() = webUrl.ifBlank { apiUrl }
     val host: String get() = runCatching { java.net.URI(web).host }.getOrNull()?.removePrefix("www.") ?: web
@@ -85,6 +89,7 @@ data class Source(
         ApiType.NOZOMI -> "$web/post/$id.html"
         ApiType.PHILOMENA -> "$web/images/$id"
         ApiType.SHIMMIE -> "$web/post/view/$id"
+        ApiType.CUSTOM -> custom?.postPage?.ifBlank { null }?.let { CustomApi.fill(it, this, id = id.toString()) } ?: web
     }
 
     /** The site's own icon; the avatar falls back to a monogram when it doesn't load. */
@@ -98,6 +103,85 @@ data class Source(
         type == ApiType.E621 -> "$web/users/home"
         type == ApiType.PHILOMENA -> "$web/registrations/edit"
         else -> null
+    }
+}
+
+/**
+ * A site described by hand. URL templates take placeholders:
+ *   {base} the API base URL, {web} the website URL, {tags} the search (joined with [tagSeparator]),
+ *   {page} the page number (counting from [firstPage]), {limit} posts per page, {offset} posts to skip,
+ *   {user} / {key} your account, {term} the text being autocompleted, {id} a post ID.
+ * Field paths are dot separated and may index arrays: `posts`, `file.url`, `media.0.src`.
+ */
+@Serializable
+data class CustomApi(
+    val postsUrl: String = "{base}/posts.json?tags={tags}&page={page}&limit={limit}",
+    val tagSeparator: String = " ",
+    val firstPage: Int = 1,
+    /** Where the list of posts is in the response; blank when the response is the list itself. */
+    val postsPath: String = "",
+    val idField: String = "id",
+    val fileField: String = "file_url",
+    val sampleField: String = "sample_url",
+    val previewField: String = "preview_url",
+    /** A space separated string, an array of names, or an object of arrays by category. */
+    val tagsField: String = "tags",
+    val widthField: String = "width",
+    val heightField: String = "height",
+    val ratingField: String = "rating",
+    val scoreField: String = "score",
+    val md5Field: String = "md5",
+    val extField: String = "",
+    val sourceField: String = "source",
+    val createdField: String = "created_at",
+    val autocompleteUrl: String = "",
+    val autocompletePath: String = "",
+    val autocompleteNameField: String = "name",
+    val autocompleteCountField: String = "post_count",
+    val postPage: String = "{web}/posts/{id}",
+    /** Send the account as HTTP Basic auth instead of (or as well as) URL parameters. */
+    val basicAuth: Boolean = false,
+) {
+    companion object {
+        /** Expand a URL template; values are URL-encoded. */
+        fun fill(template: String, s: Source, tags: String = "", page: Int = 0, limit: Int = 0, term: String = "", id: String = ""): String {
+            val c = s.custom ?: CustomApi()
+            fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+            val joined = tags.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(c.tagSeparator)
+            return template
+                .replace("{base}", s.apiUrl).replace("{web}", s.web)
+                .replace("{tags}", enc(joined)).replace("{page}", "${page + c.firstPage}")
+                .replace("{limit}", "$limit").replace("{offset}", "${page * limit}")
+                .replace("{user}", enc(s.user)).replace("{key}", enc(s.apiKey))
+                .replace("{term}", enc(term)).replace("{id}", enc(id))
+        }
+
+        /** Starting points for common software, so only the address needs changing. */
+        val templates: List<Pair<String, CustomApi>> = listOf(
+            "Danbooru-like" to CustomApi(
+                sampleField = "large_file_url", previewField = "preview_file_url", tagsField = "tag_string",
+                widthField = "image_width", heightField = "image_height", extField = "file_ext",
+                autocompleteUrl = "{base}/tags.json?search[name_matches]={term}*&search[order]=count&limit=12",
+            ),
+            "Gelbooru-like" to CustomApi(
+                postsUrl = "{base}/index.php?page=dapi&s=post&q=index&json=1&tags={tags}&pid={page}&limit={limit}",
+                firstPage = 0, postsPath = "post", md5Field = "hash", createdField = "",
+                autocompleteUrl = "{base}/autocomplete.php?q={term}", autocompleteNameField = "value", autocompleteCountField = "",
+                postPage = "{web}/index.php?page=post&s=view&id={id}",
+            ),
+            "Moebooru-like" to CustomApi(
+                postsUrl = "{base}/post.json?tags={tags}&page={page}&limit={limit}", sampleField = "sample_url",
+                autocompleteUrl = "{base}/tag.json?name={term}*&order=count&limit=12", autocompleteCountField = "count",
+                postPage = "{web}/post/show/{id}", createdField = "",
+            ),
+            "e621-like" to CustomApi(
+                // Current e621 layout; older forks wrap the list in "posts", which is found either way.
+                postsPath = "posts", fileField = "files.original.url", sampleField = "files.sample.jpg", previewField = "files.preview.jpg",
+                widthField = "files.original.width", heightField = "files.original.height", scoreField = "stats.score.total",
+                md5Field = "files.meta.md5", extField = "files.meta.ext", sourceField = "sources.0",
+                autocompleteUrl = "{base}/tags/autocomplete.json?search[name_matches]={term}",
+            ),
+        )
     }
 }
 

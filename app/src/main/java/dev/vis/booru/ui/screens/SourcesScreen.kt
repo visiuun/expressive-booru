@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import dev.vis.booru.Graph
 import dev.vis.booru.data.ApiType
+import dev.vis.booru.data.CustomApi
 import dev.vis.booru.data.AppSettings
 import dev.vis.booru.data.FeedRegistry
 import dev.vis.booru.data.Presets
@@ -115,7 +116,7 @@ fun SourcesScreen(nav: NavHostController, settings: AppSettings) {
         item {
             SettingsGroup(null, m) {
                 SettingsAction(
-                    "Add a site", "Any Gelbooru, Danbooru, e621, Moebooru, Philomena or Shimmie site",
+                    "Add a site", "Any Gelbooru, Danbooru, e621, Moebooru, Philomena or Shimmie site, or any JSON API with Custom",
                     Icons.Rounded.Add, MaterialShapes.Cookie9Sided, 0, 1, chevron = true,
                 ) { nav.navigate(Routes.sourceEdit()) }
             }
@@ -127,6 +128,81 @@ fun SourcesScreen(nav: NavHostController, settings: AppSettings) {
                 modifier = m.padding(horizontal = 8.dp),
             )
         }
+    }
+}
+
+/** Every knob of a Custom site: URL templates, where things are in the JSON, and a few starting points. */
+@Composable
+private fun CustomApiEditor(c: CustomApi, onChange: (CustomApi) -> Unit) {
+    Text("Custom API", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+    Text(
+        "Placeholders: {base} API URL, {web} website, {tags} search, {page}, {limit}, {offset}, {user}, {key}, {term}, {id}. " +
+            "Field paths are dot separated and can index lists, like file.url or media.0.src. Leave a field empty if the site doesn't have it.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text("Start from", style = MaterialTheme.typography.labelLarge)
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CustomApi.templates.forEach { (label, t) ->
+            OutlinedButton(onClick = { onChange(t.copy(basicAuth = c.basicAuth)) }, shapes = ButtonDefaults.shapes()) { Text(label) }
+        }
+    }
+    @Composable
+    fun field(label: String, value: String, hint: String? = null, set: (String) -> Unit) = OutlinedTextField(
+        value, set, label = { Text(label) }, singleLine = true,
+        supportingText = hint?.let { { Text(it) } },
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Text("Searching", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+    field("Posts URL", c.postsUrl, "e.g. {base}/posts.json?tags={tags}&page={page}&limit={limit}") { onChange(c.copy(postsUrl = it)) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            c.tagSeparator.replace(" ", "␣"), { onChange(c.copy(tagSeparator = it.replace("␣", " ").ifEmpty { " " })) },
+            label = { Text("Tag separator") }, singleLine = true, modifier = Modifier.weight(1f),
+            supportingText = { Text("␣ is a space") },
+        )
+        OutlinedTextField(
+            c.firstPage.toString(), { v -> v.toIntOrNull()?.let { onChange(c.copy(firstPage = it)) } },
+            label = { Text("First page") }, singleLine = true, modifier = Modifier.weight(1f),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            supportingText = { Text("0 or 1") },
+        )
+    }
+    field("Post list path", c.postsPath, "Empty if the response is the list itself") { onChange(c.copy(postsPath = it)) }
+    Text("Post fields", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+    field("ID", c.idField) { onChange(c.copy(idField = it)) }
+    field("Full file URL", c.fileField) { onChange(c.copy(fileField = it)) }
+    field("Sample URL", c.sampleField) { onChange(c.copy(sampleField = it)) }
+    field("Thumbnail URL", c.previewField) { onChange(c.copy(previewField = it)) }
+    field("Tags", c.tagsField, "A space separated string, a list, or lists by category") { onChange(c.copy(tagsField = it)) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(c.widthField, { onChange(c.copy(widthField = it)) }, label = { Text("Width") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(c.heightField, { onChange(c.copy(heightField = it)) }, label = { Text("Height") }, singleLine = true, modifier = Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(c.ratingField, { onChange(c.copy(ratingField = it)) }, label = { Text("Rating") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(c.scoreField, { onChange(c.copy(scoreField = it)) }, label = { Text("Score") }, singleLine = true, modifier = Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(c.md5Field, { onChange(c.copy(md5Field = it)) }, label = { Text("MD5") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(c.extField, { onChange(c.copy(extField = it)) }, label = { Text("Extension") }, singleLine = true, modifier = Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(c.sourceField, { onChange(c.copy(sourceField = it)) }, label = { Text("Source") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(c.createdField, { onChange(c.copy(createdField = it)) }, label = { Text("Created") }, singleLine = true, modifier = Modifier.weight(1f))
+    }
+    Text("Tag suggestions (optional)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+    field("Autocomplete URL", c.autocompleteUrl, "Uses {term}; leave empty to turn suggestions off") { onChange(c.copy(autocompleteUrl = it)) }
+    field("Suggestion list path", c.autocompletePath, "Empty if the response is the list itself") { onChange(c.copy(autocompletePath = it)) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(c.autocompleteNameField, { onChange(c.copy(autocompleteNameField = it)) }, label = { Text("Name field") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(c.autocompleteCountField, { onChange(c.copy(autocompleteCountField = it)) }, label = { Text("Count field") }, singleLine = true, modifier = Modifier.weight(1f))
+    }
+    Text("Links and sign-in", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+    field("Post page URL", c.postPage, "For “open in browser”, e.g. {web}/posts/{id}") { onChange(c.copy(postPage = it)) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text("Send account as HTTP Basic auth", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Switch(checked = c.basicAuth, onCheckedChange = { onChange(c.copy(basicAuth = it)) })
     }
 }
 
@@ -241,6 +317,7 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
     var webUrl by remember { mutableStateOf(existing?.webUrl ?: "") }
     var user by remember { mutableStateOf(existing?.user ?: "") }
     var key by remember { mutableStateOf(existing?.apiKey ?: "") }
+    var custom by remember { mutableStateOf(existing?.custom ?: CustomApi()) }
     var showKey by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -253,6 +330,8 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
             id = existing?.id ?: (name.lowercase().replace(Regex("[^a-z0-9]+"), "") + "-" + System.currentTimeMillis().toString(36)),
             name = name.trim(), type = type, apiUrl = api, webUrl = webUrl.trim().trimEnd('/'),
             user = user.trim(), apiKey = key.trim(), needsAuth = existing?.needsAuth ?: false,
+            enabled = existing?.enabled ?: true,
+            custom = if (type == ApiType.CUSTOM) custom else null,
         )
     }
 
@@ -303,6 +382,7 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
                     ApiType.NOZOMI -> "Nozomi has no accounts; nothing to fill in."
                     ApiType.PHILOMENA -> "Optional. Only the API key is used (Account → Settings); your own filters then apply instead of the site's default one."
                     ApiType.SHIMMIE -> "Shimmie sites don't need an account to browse; nothing to fill in."
+                    ApiType.CUSTOM -> "Optional. Used wherever your URL templates say {user} and {key}, or sent as HTTP Basic auth if you switch that on below."
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -325,6 +405,7 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (type == ApiType.CUSTOM) CustomApiEditor(custom) { custom = it }
             if (type == ApiType.GELBOORU) {
                 Text(
                     "Tip: on the options page you can copy the whole “&api_key=…&user_id=…” line and paste it into the API key field.",
@@ -340,7 +421,10 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
                         testing = true; testResult = null
                         scope.launch {
                             testResult = runCatching { Graph.api.posts(s, "", limit = 5) }.fold(
-                                { "Works: got ${it.size} posts." },
+                                { posts ->
+                                    if (posts.isEmpty() && s.type == ApiType.CUSTOM) "Failed: the site answered, but no posts were found. Check the post list path and the ID and file fields."
+                                    else "Works: got ${posts.size} posts."
+                                },
                                 { "Failed: ${friendlyError(it)}" },
                             )
                             testing = false
