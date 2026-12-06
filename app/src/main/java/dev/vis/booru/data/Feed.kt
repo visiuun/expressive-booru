@@ -142,7 +142,7 @@ object Everything {
     val source = Source(ID, "Everything", ApiType.GELBOORU, apiUrl = "", webUrl = "")
 
     /** Sites that need a key are included once you've added one. */
-    fun sites(): List<Source> = Graph.sources.items.value.filter { !it.needsAuth || it.hasAuth }
+    fun sites(): List<Source> = Graph.sources.enabled.filter { !it.needsAuth || it.hasAuth }
 
     /** Site to ask for tag suggestions: Danbooru's are the best categorised. */
     fun autocompleteSite(): Source? = sites().let { s -> s.firstOrNull { it.type == ApiType.DANBOORU } ?: s.firstOrNull() }

@@ -5,7 +5,7 @@
 # Expressive Booru
 
 **A fast, private booru client for Android, built with Material 3 Expressive.**
-Rule34, Gelbooru, Danbooru, e621, yande.re, Konachan, Nozomi and more, in one app. No ads, no tracking, no account needed.
+Rule34, Gelbooru, Danbooru, e621, yande.re, Konachan, Derpibooru, Nozomi and more, 20 sites in one app. No ads, no tracking, no account needed.
 
 [![Latest release](https://img.shields.io/github/v/release/visiuun/expressive-booru?style=flat-square&label=download&color=2e9e5b)](https://github.com/visiuun/expressive-booru/releases/latest)
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white)](#compatibility)
@@ -73,7 +73,7 @@ Tag names use underscores instead of spaces. Each site has its own tag names (`c
   </tr>
 </table>
 
-- **Every major booru in one app**: Rule34, Gelbooru, Safebooru, Danbooru, e621, e926, yande.re, Konachan, Xbooru, TBIB, HypnoHub and Nozomi built in, plus **any other site** running Gelbooru, Danbooru, e621 or Moebooru software
+- **Every major booru in one app**: 20 sites built in (see below), each with its own icon, an on/off switch and drag-to-reorder, plus **any other site** running Gelbooru, Danbooru, e621, Moebooru, Philomena or Shimmie software
 - **Everything**: browse or search **all your sites at once**. Results are mixed together and duplicates (the same image posted to several sites) are removed
 - **Tag search with suggestions** as you type, with post counts and colours for artists, characters, series, species and meta tags. Exclude tags with `-`, sort by newest, top score or random
 - **A grid that keeps each image's shape**, 1 to 5 columns, and endless scrolling. Long-press any thumbnail for a radial menu: drag to favorite, download, details, share, open in browser or copy the link
@@ -99,11 +99,14 @@ Tag names use underscores instead of spaces. Each site has its own tag names (`c
 | **Safebooru** | Gelbooru 0.2 | No |
 | **Danbooru** | Danbooru | No (an API key lifts the 2-tag limit) |
 | **e621** / **e926** | e621 | No (an API key shows posts hidden from guests) |
-| **yande.re**, **Konachan** | Moebooru | No |
-| **Xbooru**, **TBIB**, **HypnoHub** | Gelbooru 0.2 | No |
+| **AIBooru** | Danbooru | No |
+| **yande.re**, **Konachan**, **Konachan.net**, **Sakugabooru** | Moebooru | No |
+| **Xbooru**, **TBIB**, **HypnoHub**, **MSPABooru** | Gelbooru 0.2 | No |
+| **Derpibooru**, **Furbooru**, **Ponybooru** | Philomena | No (an API key applies your own filters) |
+| **Rule34.paheal** | Shimmie | No (posts have no rating) |
 | **Nozomi** (nozomi.la) | Nozomi | No (posts have no rating) |
 
-Sites that need a key are left out of **Everything** until you add one.
+Sites that need a key are left out of **Everything** until you add one. Switch any site off in **Settings → Sites & API keys** to leave it out of browsing and Everything without deleting it.
 
 ### Add your Rule34 or Gelbooru API key
 
@@ -116,7 +119,7 @@ Danbooru and e621 work the same way: your **username** and the **API key** from 
 
 ### Add another site
 
-**Settings → Sites & API keys → Add a site**. Give it a name, pick its software (Gelbooru 0.2, Danbooru, e621 or Moebooru), enter its address and tap **Test**.
+**Settings → Sites & API keys → Add a site**. Give it a name, pick its software (Gelbooru 0.2, Danbooru, e621, Moebooru, Philomena or Shimmie), enter its address and tap **Test**.
 
 ## Install
 
@@ -181,7 +184,7 @@ Android only installs an update over an existing app if both are signed with the
 
 ```
 app/src/main/java/dev/vis/booru/
-├── data/   booru API client (Gelbooru 0.2, Danbooru, e621, Moebooru), feeds and the Everything merge,
+├── data/   booru API client (Gelbooru 0.2, Danbooru, e621, Moebooru, Philomena, Shimmie), feeds and the Everything merge,
 │           downloads, favorites, searches, settings and backup
 └── ui/     Jetpack Compose screens: browse, search, viewer, favorites, searches, settings, sites
     ├── components/   post grid, pill navigation, settings rows, shape badges

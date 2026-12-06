@@ -34,12 +34,13 @@ class LiveSitesTest {
         for (site in sites()) {
             val line = runCatching {
                 // Konachan's newest uploads are untagged ("tagme"), so look at well-tagged ones there.
-                val query = if (site.id == "konachan") "order:score" else ""
+                val query = when (site.id) { "konachan", "konachan-net", "sakugabooru" -> "order:score"; else -> "" }
                 val posts = api.withTagTypes(site, api.posts(site, query, limit = 12))
                 val withArtist = posts.filter { it.artists.isNotEmpty() }
                 val sample = withArtist.firstOrNull() ?: posts.firstOrNull()
                 val name = sample?.let { Downloader.fileName(it, site, it.fileUrl ?: it.sampleUrl ?: "") }
-                if (posts.isEmpty() || withArtist.isEmpty()) failures += site.name
+                // Shimmie (paheal) doesn't say which tags are artists.
+                if (posts.isEmpty() || (withArtist.isEmpty() && site.type != ApiType.SHIMMIE)) failures += site.name
                 "%-10s %2d posts, %2d with artist  e.g. %s".format(site.name, posts.size, withArtist.size, name)
             }.getOrElse { e -> failures += site.name; "%-10s FAILED: %s".format(site.name, e.message) }
             println(line)

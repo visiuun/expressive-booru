@@ -1,5 +1,17 @@
 package dev.vis.booru.ui.components
 
+import androidx.compose.ui.unit.isSpecified
+
+import androidx.compose.ui.unit.sp
+
+import androidx.compose.material3.LocalTextStyle
+
+import androidx.compose.material3.LocalContentColor
+
+import androidx.compose.foundation.text.TextAutoSize
+
+import androidx.compose.foundation.text.BasicText
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
@@ -314,8 +326,16 @@ fun <T> ConnectedChoice(options: List<T>, selected: T, label: (T) -> String, onS
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
+                // Tight padding and text that shrinks to fit, so labels like "System" stay whole at large font sizes.
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-            ) { Text(label(o), maxLines = 1) }
+            ) {
+                BasicText(
+                    label(o), maxLines = 1, softWrap = false,
+                    style = LocalTextStyle.current.copy(color = LocalContentColor.current),
+                    autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = LocalTextStyle.current.fontSize.takeIf { it.isSpecified } ?: 14.sp),
+                )
+            }
         }
     }
 }

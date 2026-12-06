@@ -26,7 +26,7 @@ class LivePagingTest {
             val page = api.page(s, query, cursor, limit)
             ids += page.posts.map { it.id }
             cursor = page.next
-            check(++pages < 400) { "runaway paging on ${s.name}" }
+            check(++pages < 800) { "runaway paging on ${s.name}" }
         } while (cursor != null)
         return ids
     }
@@ -38,8 +38,19 @@ class LivePagingTest {
         return Regex("count=\"(\\d+)\"").find(api.get(s, url))!!.groupValues[1].toInt()
     }
 
-    private suspend fun danbooruCount(query: String): Int {
-        val s = site("danbooru")
+    /** Philomena reports a "total" with every search. */
+    private suspend fun philomenaCount(s: Source, query: String): Int {
+        val q = BooruApi.enc(query.split(' ').joinToString(", ") { it.replace('_', ' ') })
+        val o = AppJson.parseToJsonElement(api.get(s, "${s.apiUrl}/api/v1/json/search/images?q=$q&per_page=1")) as JsonObject
+        return o.int("total")!!
+    }
+
+    /** Shimmie's XML carries count='N'. */
+    private suspend fun shimmieCount(s: Source, query: String): Int =
+        Regex("count='(\\d+)'").find(api.get(s, "${s.apiUrl}/api/danbooru/find_posts?limit=1&tags=${BooruApi.enc(query)}"))!!.groupValues[1].toInt()
+
+    private suspend fun danbooruCount(query: String, id: String = "danbooru"): Int {
+        val s = site(id)
         val o = AppJson.parseToJsonElement(api.get(s, "${s.apiUrl}/counts/posts.json?tags=${BooruApi.enc(query)}")) as JsonObject
         return o.obj("counts")!!.int("posts")!!
     }
@@ -69,6 +80,14 @@ class LivePagingTest {
             Triple("konachan", "hatsune_miku bunny_ears") { xmlCount(site("konachan"), "hatsune_miku bunny_ears") },
             Triple("e621", "hatsune_miku rating:s") { e621Count(site("e621"), "hatsune_miku rating:s") },
             Triple("e926", "hatsune_miku") { e621Count(site("e926"), "hatsune_miku") },
+            Triple("aibooru", "bunny_ears hatsune_miku") { danbooruCount("bunny_ears hatsune_miku", "aibooru") },
+            Triple("konachan-net", "bunny_ears hatsune_miku") { xmlCount(site("konachan-net"), "bunny_ears hatsune_miku") },
+            Triple("sakugabooru", "effects fire smoke") { xmlCount(site("sakugabooru"), "effects fire smoke") },
+            Triple("mspabooru", "john_egbert rose_lalonde dave_strider") { xmlCount(site("mspabooru"), "john_egbert rose_lalonde dave_strider") },
+            Triple("paheal", "Teto_Kasane") { shimmieCount(site("paheal"), "Teto_Kasane") },
+            Triple("derpibooru", "pinkie_pie bunny_ears") { philomenaCount(site("derpibooru"), "pinkie_pie bunny_ears") },
+            Triple("furbooru", "bunny_ears safe") { philomenaCount(site("furbooru"), "bunny_ears safe") },
+            Triple("ponybooru", "pinkie_pie bunny_ears") { philomenaCount(site("ponybooru"), "pinkie_pie bunny_ears") },
         )
         val failures = mutableListOf<String>()
         for ((id, query, count) in cases) {

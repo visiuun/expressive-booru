@@ -89,6 +89,8 @@ object Routes {
             segs.size >= 2 && segs[0] == "posts" -> segs[1]
             segs.size >= 3 && segs[0] == "post" && segs[1] == "show" -> segs[2]
             segs.size == 2 && segs[0] == "post" && segs[1].endsWith(".html") -> segs[1].removeSuffix(".html") // nozomi.la
+            segs.size >= 2 && segs[0] == "images" -> segs[1] // Philomena
+            segs.size >= 3 && segs[0] == "post" && segs[1] == "view" -> segs[2] // Shimmie
             else -> null
         }?.toLongOrNull()
         if (id != null) {

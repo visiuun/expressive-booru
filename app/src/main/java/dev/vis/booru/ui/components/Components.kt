@@ -64,6 +64,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.RoundedCornerShape
 import coil3.request.ImageRequest
 import dev.vis.booru.data.AppSettings
 import dev.vis.booru.data.Post
@@ -168,10 +171,22 @@ fun SourceAvatar(source: Source?, size: Dp = 32.dp, modifier: Modifier = Modifie
         }
         return
     }
-    Box(modifier.size(size).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
-        Text(
+    // The site's favicon on a neutral disc; the tinted monogram shows until it loads, or if it can't.
+    var icon by remember(source?.faviconUrl) { mutableStateOf(false) }
+    Box(
+        modifier.size(size).clip(CircleShape).background(if (icon) MaterialTheme.colorScheme.surfaceContainerHighest else bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!icon) Text(
             name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold,
             style = if (size >= 40.dp) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
+        )
+        if (source != null) AsyncImage(
+            model = source.faviconUrl,
+            contentDescription = null,
+            onSuccess = { icon = true },
+            onError = { icon = false },
+            modifier = Modifier.size(size * 0.62f).clip(RoundedCornerShape(4.dp)),
         )
     }
 }

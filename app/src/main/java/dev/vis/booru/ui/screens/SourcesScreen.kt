@@ -1,6 +1,23 @@
 package dev.vis.booru.ui.screens
 
 import androidx.compose.foundation.clickable
+import dev.vis.booru.ui.LocalHaptics
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
+import androidx.compose.material3.Switch
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,8 +38,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Key
@@ -95,43 +110,120 @@ fun SourcesScreen(nav: NavHostController, settings: AppSettings) {
         },
     ) { m ->
         item {
-            SettingsGroup("Your sites", m) {
-                sources.forEachIndexed { i, s ->
-                    val auth = when {
-                        s.hasAuth -> " · signed in"
-                        s.needsAuth -> " · needs API key"
-                        else -> ""
-                    }
-                    SettingsAction(
-                        title = s.name + if (s.id == settings.activeSourceId) "  ·  browsing" else "",
-                        subtitle = "${s.host} · ${s.type.label}$auth",
-                        icon = null, shape = MaterialShapes.Circle, index = i, count = sources.size,
-                        lead = { SourceAvatar(s, 40.dp) },
-                        trailing = {
-                            Row {
-                                IconButton(onClick = { Graph.sources.move(s.id, -1) }, enabled = i > 0) { Icon(Icons.Rounded.ArrowUpward, "Move up") }
-                                IconButton(onClick = { Graph.sources.move(s.id, 1) }, enabled = i < sources.lastIndex) { Icon(Icons.Rounded.ArrowDownward, "Move down") }
-                            }
-                        },
-                        onClick = { nav.navigate(Routes.sourceEdit(s.id)) },
-                    )
-                }
-            }
+            SettingsGroup("Your sites", m) { ReorderableSites(sources, settings.activeSourceId, onOpen = { nav.navigate(Routes.sourceEdit(it)) }) }
         }
         item {
             SettingsGroup(null, m) {
                 SettingsAction(
-                    "Add a site", "Any Gelbooru, Danbooru, e621 or Moebooru site",
+                    "Add a site", "Any Gelbooru, Danbooru, e621, Moebooru, Philomena or Shimmie site",
                     Icons.Rounded.Add, MaterialShapes.Cookie9Sided, 0, 1, chevron = true,
                 ) { nav.navigate(Routes.sourceEdit()) }
             }
         }
         item {
             Text(
-                "Tap a site to edit it or add your API key. Switch the site you browse from the avatar in the search bar.",
+                "Tap a site to edit it or add your API key. Drag the handle to reorder; switched-off sites are left out of browsing and Everything. Switch the site you browse from the avatar in the search bar.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = m.padding(horizontal = 8.dp),
             )
+        }
+    }
+}
+
+/**
+ * The site list with an on/off switch per site and drag-to-reorder by the handle. The order is kept
+ * locally while dragging and saved when the finger lifts.
+ */
+@Composable
+private fun ReorderableSites(sources: List<Source>, activeId: String, onOpen: (String) -> Unit) {
+    val haptics = LocalHaptics.current
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var order by remember { mutableStateOf(sources) }
+    if (dragging == null && order != sources) order = sources
+    var offset by remember { mutableFloatStateOf(0f) }
+    val heights = remember { mutableStateMapOf<String, Int>() }
+    val gap = with(LocalDensity.current) { 2.dp.toPx() }
+
+    fun finish() {
+        val id = dragging ?: return
+        Graph.sources.moveTo(id, order.indexOfFirst { it.id == id })
+        dragging = null
+        offset = 0f
+    }
+
+    order.forEachIndexed { i, s ->
+        key(s.id) {
+            val dragged = dragging == s.id
+            val auth = when {
+                !s.enabled -> " · off"
+                s.hasAuth -> " · signed in"
+                s.needsAuth -> " · needs API key"
+                else -> ""
+            }
+            Box(
+                Modifier
+                    .onSizeChanged { heights[s.id] = it.height }
+                    .zIndex(if (dragged) 1f else 0f)
+                    .graphicsLayer {
+                        translationY = if (dragged) offset else 0f
+                        if (dragged) { scaleX = 1.02f; scaleY = 1.02f; shadowElevation = 12f }
+                        alpha = if (s.enabled || dragged) 1f else 0.6f
+                    }
+                    .semantics {
+                        customActions = listOfNotNull(
+                            if (i > 0) CustomAccessibilityAction("Move up") { Graph.sources.moveTo(s.id, i - 1); true } else null,
+                            if (i < order.lastIndex) CustomAccessibilityAction("Move down") { Graph.sources.moveTo(s.id, i + 1); true } else null,
+                        )
+                    },
+            ) {
+                SettingsAction(
+                    title = s.name + if (s.id == activeId) "  ·  browsing" else "",
+                    subtitle = "${s.host} · ${s.type.label}$auth",
+                    icon = null, shape = MaterialShapes.Circle, index = i, count = order.size,
+                    lead = { SourceAvatar(s, 40.dp) },
+                    trailing = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Switch(
+                                checked = s.enabled,
+                                onCheckedChange = { haptics.tick(); Graph.sources.setEnabled(s.id, it) },
+                            )
+                            Icon(
+                                Icons.Rounded.DragHandle, "Drag to reorder",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .size(28.dp)
+                                    .pointerInput(s.id) {
+                                        detectDragGestures(
+                                            onDragStart = { dragging = s.id; offset = 0f; haptics.tick() },
+                                            onDragEnd = { finish() },
+                                            onDragCancel = { finish() },
+                                        ) { change, amount ->
+                                            change.consume()
+                                            offset += amount.y
+                                            val at = order.indexOfFirst { it.id == s.id }
+                                            // Swap with a neighbour once dragged past half of it.
+                                            if (offset > 0 && at < order.lastIndex) {
+                                                val h = (heights[order[at + 1].id] ?: 0) + gap
+                                                if (offset > h / 2) {
+                                                    order = order.toMutableList().apply { add(at + 1, removeAt(at)) }
+                                                    offset -= h; haptics.tick()
+                                                }
+                                            } else if (offset < 0 && at > 0) {
+                                                val h = (heights[order[at - 1].id] ?: 0) + gap
+                                                if (-offset > h / 2) {
+                                                    order = order.toMutableList().apply { add(at - 1, removeAt(at)) }
+                                                    offset += h; haptics.tick()
+                                                }
+                                            }
+                                        }
+                                    },
+                            )
+                        }
+                    },
+                    onClick = { onOpen(s.id) },
+                )
+            }
         }
     }
 }
@@ -209,6 +301,8 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
                     ApiType.E621 -> "Optional. Your username and API key (Account → Manage API Access). Needed for some posts that are hidden when logged out."
                     ApiType.MOEBOORU -> "Optional. Your username and password hash."
                     ApiType.NOZOMI -> "Nozomi has no accounts; nothing to fill in."
+                    ApiType.PHILOMENA -> "Optional. Only the API key is used (Account → Settings); your own filters then apply instead of the site's default one."
+                    ApiType.SHIMMIE -> "Shimmie sites don't need an account to browse; nothing to fill in."
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

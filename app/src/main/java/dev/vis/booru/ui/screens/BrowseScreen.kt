@@ -99,7 +99,7 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
     val scope = rememberCoroutineScope()
     val sources by Graph.sources.items.collectAsState()
     val source: Source? = Graph.sources.resolve(requestedSourceId).takeIf { it?.id == Everything.ID || sources.any { s -> s.id == it?.id } }
-        ?: sources.firstOrNull()
+        ?: sources.firstOrNull { it.enabled } ?: sources.firstOrNull()
     if (source == null) {
         ErrorView(
             title = "No sites",
@@ -259,7 +259,7 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
 
     if (picker) {
         SourcePickerSheet(
-            sources = sources,
+            sources = sources.filter { it.enabled },
             currentId = source.id,
             onDismiss = { picker = false },
             onPick = { s ->

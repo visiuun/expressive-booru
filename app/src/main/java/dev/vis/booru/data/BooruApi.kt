@@ -57,7 +57,12 @@ class BooruApi(cacheDir: File) {
      * Sorted queries can't be keyed by ID, so they use page numbers, just like the website.
      */
     suspend fun page(source: Source, tags: String, cursor: String?, limit: Int = PAGE_SIZE): PostPage {
-        if (source.type == ApiType.NOZOMI) return nozomi.page(source, tags, cursor, limit)
+        when (source.type) {
+            ApiType.NOZOMI -> return nozomi.page(source, tags, cursor, limit)
+            ApiType.PHILOMENA -> return philomena.page(source, tags, cursor, limit)
+            ApiType.SHIMMIE -> return shimmie.page(source, tags, cursor, limit)
+            else -> Unit
+        }
         val trimmed = tags.trim()
         val byId = pagesById(source.type, trimmed)
         val before = cursor?.takeIf { it.startsWith(BEFORE) }?.removePrefix(BEFORE)?.toLongOrNull()
@@ -70,7 +75,7 @@ class BooruApi(cacheDir: File) {
             ApiType.DANBOORU -> "${source.apiUrl}/posts.json?limit=$limit&page=$danPage&tags=$q" + danAuth(source)
             ApiType.E621 -> "${source.apiUrl}/posts.json?limit=$limit&page=$danPage&tags=$q"
             ApiType.MOEBOORU -> "${source.apiUrl}/post.json?api_version=2&include_tags=1&limit=$limit&page=${pageNo + 1}&tags=$q" + moeAuth(source)
-            ApiType.NOZOMI -> error("unreachable")
+            ApiType.NOZOMI, ApiType.PHILOMENA, ApiType.SHIMMIE -> error("unreachable")
         }
         val body = try {
             get(source, url)
@@ -87,7 +92,7 @@ class BooruApi(cacheDir: File) {
                 ApiType.DANBOORU -> parseDanbooru(source, o)
                 ApiType.E621 -> parseE621(source, o)
                 ApiType.MOEBOORU -> parseMoebooru(source, o, moeTypes)
-                ApiType.NOZOMI -> null
+                else -> null
             }
         }
         // Only an empty page ends a query. A short page doesn't: sites quietly drop hidden or
@@ -103,7 +108,7 @@ class BooruApi(cacheDir: File) {
         val tokens = tags.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.trimStart('-', '~') }
         return when (type) {
             // Moebooru has no page cap and a low tag limit an extra id: tag could break.
-            ApiType.MOEBOORU, ApiType.NOZOMI -> false
+            ApiType.MOEBOORU, ApiType.NOZOMI, ApiType.PHILOMENA, ApiType.SHIMMIE -> false
             // Order changers: order:/sort:, Danbooru ordfav:/ordpool:/random:, e621 randseed:.
             else -> tokens.none { t -> ORDER_PREFIXES.any { t.startsWith(it) } } &&
                 // Gelbooru pages with an extra id:< tag, which would clash with the user's own id: range.
@@ -136,6 +141,8 @@ class BooruApi(cacheDir: File) {
     }
 
     private val nozomi = Nozomi(this)
+    private val philomena = Philomena(this)
+    private val shimmie = Shimmie(this)
 
     suspend fun autocomplete(source: Source, term: String): List<TagSuggestion> {
         val t = term.trim()
@@ -151,6 +158,8 @@ class BooruApi(cacheDir: File) {
             ApiType.E621 -> "${source.apiUrl}/tags/autocomplete.json?search%5Bname_matches%5D=$q&expiry=7"
             ApiType.MOEBOORU -> "${source.apiUrl}/tag.json?name=$q*&order=count&limit=12"
             ApiType.NOZOMI -> return nozomi.autocomplete(t)
+            ApiType.PHILOMENA -> return runCatching { philomena.autocomplete(source, t) }.getOrDefault(emptyList())
+            ApiType.SHIMMIE -> return runCatching { shimmie.autocomplete(source, t) }.getOrDefault(emptyList())
         }
         val root = runCatching { AppJson.parseToJsonElement(get(source, url)) }.getOrNull() as? JsonArray ?: return emptyList()
         return root.mapNotNull { it as? JsonObject }.mapNotNull { o ->
@@ -166,7 +175,7 @@ class BooruApi(cacheDir: File) {
                 }
                 ApiType.E621 -> TagSuggestion(o.str("name") ?: return@mapNotNull null, o.int("post_count"), e621Category(o.int("category")))
                 ApiType.MOEBOORU -> TagSuggestion(o.str("name") ?: return@mapNotNull null, o.int("count"), moeCategory(o.int("type")))
-                ApiType.NOZOMI -> null
+                else -> null
             }
         }
     }

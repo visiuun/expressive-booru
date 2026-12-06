@@ -211,6 +211,17 @@ class SourcesRepo(context: Context) : JsonListStore<Source>(
 
     fun remove(id: String) = update { list -> list.filterNot { it.id == id } }
 
+    fun setEnabled(id: String, on: Boolean) = update { list -> list.map { if (it.id == id) it.copy(enabled = on) else it } }
+
+    /** Put the site [id] at position [to], for drag to reorder. */
+    fun moveTo(id: String, to: Int) = update { list ->
+        val i = list.indexOfFirst { it.id == id }
+        if (i < 0 || to !in list.indices || i == to) list else list.toMutableList().apply { add(to, removeAt(i)) }
+    }
+
+    /** Sites you can browse: the ones switched on. */
+    val enabled: List<Source> get() = items.value.filter { it.enabled }
+
     fun move(id: String, delta: Int) = update { list ->
         val i = list.indexOfFirst { it.id == id }
         val j = i + delta

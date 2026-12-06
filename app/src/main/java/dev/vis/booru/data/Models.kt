@@ -5,17 +5,21 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.TimeUnit
 
-/** The four API families every booru we support speaks. */
+/** The API families the boorus we support speak. */
 @Serializable
 enum class ApiType(val label: String) {
     GELBOORU("Gelbooru 0.2"),
     DANBOORU("Danbooru"),
     E621("e621"),
     MOEBOORU("Moebooru"),
-    NOZOMI("Nozomi");
+    NOZOMI("Nozomi"),
+    /** Derpibooru, Furbooru, Ponybooru… Tags have spaces and are comma separated in searches. */
+    PHILOMENA("Philomena"),
+    /** Shimmie2 (Rule34.paheal) through its Danbooru-style XML API. */
+    SHIMMIE("Shimmie");
 
     /** Meta tag that sorts by score / randomly on this API family (Nozomi only knows "popular"). */
-    val scoreSort get() = when (this) { GELBOORU -> "sort:score"; NOZOMI -> "order:popular"; else -> "order:score" }
+    val scoreSort get() = when (this) { GELBOORU -> "sort:score"; NOZOMI -> "order:popular"; SHIMMIE -> "order:score_desc"; else -> "order:score" }
     val randomSort get() = if (this == GELBOORU) "sort:random" else "order:random"
 
     /** e621 refuses autocomplete for fewer than 3 characters. */
@@ -23,7 +27,7 @@ enum class ApiType(val label: String) {
 
     val userLabel get() = when (this) {
         GELBOORU -> "User ID"
-        DANBOORU, E621, MOEBOORU, NOZOMI -> "Username"
+        DANBOORU, E621, MOEBOORU, NOZOMI, PHILOMENA, SHIMMIE -> "Username"
     }
     val keyLabel get() = when (this) {
         MOEBOORU -> "Password hash"
@@ -67,6 +71,8 @@ data class Source(
     val apiKey: String = "",
     /** Hint shown when the site needs an account before the API answers. */
     val needsAuth: Boolean = false,
+    /** Switched-off sites stay in the list but are left out of browsing and Everything. */
+    val enabled: Boolean = true,
 ) {
     val web: String get() = webUrl.ifBlank { apiUrl }
     val host: String get() = runCatching { java.net.URI(web).host }.getOrNull()?.removePrefix("www.") ?: web
@@ -77,7 +83,12 @@ data class Source(
         ApiType.DANBOORU, ApiType.E621 -> "$web/posts/$id"
         ApiType.MOEBOORU -> "$web/post/show/$id"
         ApiType.NOZOMI -> "$web/post/$id.html"
+        ApiType.PHILOMENA -> "$web/images/$id"
+        ApiType.SHIMMIE -> "$web/post/view/$id"
     }
+
+    /** The site's own icon; the avatar falls back to a monogram when it doesn't load. */
+    val faviconUrl: String get() = "$web/favicon.ico"
 
     /** Where to get an API key for this site, if we know. */
     val keyHelpUrl: String? get() = when {
@@ -85,6 +96,7 @@ data class Source(
         host.contains("gelbooru.com") -> "https://gelbooru.com/index.php?page=account&s=options"
         type == ApiType.DANBOORU -> "$web/profile"
         type == ApiType.E621 -> "$web/users/home"
+        type == ApiType.PHILOMENA -> "$web/registrations/edit"
         else -> null
     }
 }
@@ -130,6 +142,8 @@ data class Post(
     val artists: List<String>
         get() = tagGroups?.get(TagCategory.ARTIST).orEmpty()
             .filterNot { it in IGNORED_ARTIST_TAGS }
+            // Philomena namespaces artists ("artist:name"); file names and metadata want just the name.
+            .map { it.removePrefix("artist:") }
 
     /** URL to show in the viewer for an image post. Animated GIFs always use the original. */
     fun viewerUrl(original: Boolean): String? = when {
@@ -185,6 +199,14 @@ object Presets {
         Source("tbib", "TBIB", ApiType.GELBOORU, "https://tbib.org"),
         Source("hypnohub", "HypnoHub", ApiType.GELBOORU, "https://hypnohub.net"),
         Source("nozomi", "Nozomi", ApiType.NOZOMI, "https://j.gold-usergeneratedcontent.net", "https://nozomi.la"),
+        Source("paheal", "Rule34.paheal", ApiType.SHIMMIE, "https://rule34.paheal.net"),
+        Source("konachan-net", "Konachan.net", ApiType.MOEBOORU, "https://konachan.net"),
+        Source("aibooru", "AIBooru", ApiType.DANBOORU, "https://aibooru.online"),
+        Source("sakugabooru", "Sakugabooru", ApiType.MOEBOORU, "https://www.sakugabooru.com"),
+        Source("mspabooru", "MSPABooru", ApiType.GELBOORU, "https://mspabooru.com"),
+        Source("derpibooru", "Derpibooru", ApiType.PHILOMENA, "https://derpibooru.org"),
+        Source("furbooru", "Furbooru", ApiType.PHILOMENA, "https://furbooru.org"),
+        Source("ponybooru", "Ponybooru", ApiType.PHILOMENA, "https://ponybooru.org"),
     )
     const val DEFAULT_ID = "rule34"
 }
