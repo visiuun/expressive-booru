@@ -266,7 +266,10 @@ data class SavedSearch(val sourceId: String, val query: String, val time: Long =
 
 data class TagSuggestion(val name: String, val count: Int?, val category: TagCategory?)
 
-class ApiException(message: String, val needsAuth: Boolean = false) : Exception(message)
+open class ApiException(message: String, val needsAuth: Boolean = false) : Exception(message)
+
+/** The site sent a web page (bot check, sign-in wall) where API data should be; [url] is the address that did it. */
+class WebPageException(message: String, val url: String) : ApiException(message)
 
 /** The sites the app ships with. IDs are stable; settings refer to them. */
 object Presets {

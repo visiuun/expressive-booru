@@ -15,4 +15,10 @@ class NotJsonTest {
 
     @Test fun xmlIsNamedAsXml() =
         assertEquals(true, AutoSetup.notJson("""<?xml version="1.0"?><posts count="3"></posts>""")?.contains("XML"))
+
+    @Test fun webPageDetection() {
+        assertTrue(AutoSetup.isWebPage("  <!DOCTYPE html><html><title>Just a moment...</title>"))
+        assertEquals(false, AutoSetup.isWebPage("""{"id": 1}"""))
+        assertEquals(false, AutoSetup.isWebPage("""<?xml version="1.0"?><posts/>"""))
+    }
 }

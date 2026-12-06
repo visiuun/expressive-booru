@@ -209,13 +209,20 @@ class AutoSetup(private val api: BooruApi, private val context: android.content.
     }
 
     companion object {
+        /** An HTML document (a bot check, sign-in wall or error page) rather than JSON or XML. */
+        fun isWebPage(body: String): Boolean {
+            val t = body.trimStart()
+            if (!t.startsWith("<")) return false
+            val head = t.take(600).lowercase()
+            return "<html" in head || "<!doctype" in head
+        }
+
         /** Why a response that should be JSON isn't, in words; null when it is JSON. */
         fun notJson(body: String): String? {
             val t = body.trimStart()
             if (!t.startsWith("<")) return null
-            val head = t.take(600).lowercase()
-            return if ("<html" in head || "<!doctype" in head)
-                "The site sent a web page instead of API data. It may need you to sign in, or it may be blocking apps"
+            return if (isWebPage(t))
+                "The site sent a web page instead of API data. Tap “See page” to open it: pass the check or sign in there, then try again"
             else "The site answered in XML; Custom needs a JSON URL (Gelbooru-style sites want &json=1)"
         }
 

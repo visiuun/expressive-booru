@@ -73,6 +73,8 @@ import dev.vis.booru.data.AppSettings
 import dev.vis.booru.data.FeedRegistry
 import dev.vis.booru.data.Source
 import dev.vis.booru.data.friendlyError
+import dev.vis.booru.data.WebPageException
+import dev.vis.booru.ui.components.SeePageButton
 import dev.vis.booru.ui.Routes
 import dev.vis.booru.ui.ScrollToLastViewed
 import dev.vis.booru.ui.components.RadialMenuHost
@@ -180,7 +182,10 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
                         onAddKey = { nav.navigate(Routes.sourceEdit(source.id)) },
                         onSwitch = { picker = true },
                     )
-                    visible.isEmpty() && err != null -> ErrorView(friendlyError(err), onRetry = { feed.retry() })
+                    visible.isEmpty() && err != null -> ErrorView(
+                        friendlyError(err), onRetry = { feed.retry() },
+                        extra = (err as? WebPageException)?.let { e -> { SeePageButton(e.url) { feed.retry() } } },
+                    )
                     visible.isEmpty() && (feed.loading || searching) -> LoadingView()
                     visible.isEmpty() -> EmptyView(
                         if (feed.posts.isNotEmpty()) "Everything here is hidden by your rating filter or blacklist."
@@ -204,7 +209,7 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
                             bottom = 10.dp + LocalBottomInset.current,
                         ),
                         footer = if (err != null) ({
-                            ErrorFooter(friendlyError(err)) { feed.retry() }
+                            ErrorFooter(friendlyError(err), (err as? WebPageException)?.url) { feed.retry() }
                         }) else null,
                     )
                 }
@@ -273,9 +278,10 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
 }
 
 @Composable
-private fun ErrorFooter(message: String, onRetry: () -> Unit) {
+private fun ErrorFooter(message: String, pageUrl: String?, onRetry: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        if (pageUrl != null) SeePageButton(pageUrl, onDone = onRetry)
         TextButton(onClick = onRetry) { Text("Retry") }
     }
 }

@@ -2,6 +2,7 @@ package dev.vis.booru
 
 import android.app.Application
 import android.os.Build
+import android.webkit.WebSettings
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -19,6 +20,7 @@ import dev.vis.booru.data.FavoritesRepo
 import dev.vis.booru.data.SearchesRepo
 import dev.vis.booru.data.SettingsRepo
 import dev.vis.booru.data.SourcesRepo
+import dev.vis.booru.data.WebCookies
 
 object Graph {
     lateinit var api: BooruApi
@@ -32,7 +34,13 @@ object Graph {
 class BooruApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
-        Graph.api = BooruApi(cacheDir)
+        WebCookies.init(this)
+        Graph.api = BooruApi(
+            cacheDir,
+            browserUserAgentProvider = { WebSettings.getDefaultUserAgent(this) },
+            cookies = WebCookies,
+            hasClearance = WebCookies::hasClearance,
+        )
         Graph.settings = SettingsRepo(this)
         Graph.sources = SourcesRepo(this)
         Graph.favorites = FavoritesRepo(this)

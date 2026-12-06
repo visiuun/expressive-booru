@@ -166,7 +166,7 @@ internal class Custom(private val api: BooruApi) {
         val c = source.custom ?: throw ApiException("${source.name} has no API settings yet. Edit the site to fill them in.")
         val page = cursor?.toIntOrNull() ?: 0
         val body = api.get(source, CustomApi.fill(c.postsUrl, source, tags = query, page = page, limit = limit))
-        AutoSetup.notJson(body)?.let { throw ApiException("$it.") }
+        AutoSetup.notJson(body)?.let { throw ApiException("$it.") } // XML; web pages are caught in BooruApi.get
         val root = runCatching { AppJson.parseToJsonElement(body) }.getOrElse { throw ApiException("${source.name} didn't send JSON: ${body.trim().take(80)}") }
         if (root is JsonObject && (root.str("success") == "false" || root.str("error") != null)) {
             throw ApiException(root.str("message") ?: root.str("reason") ?: root.str("error") ?: "Request failed")

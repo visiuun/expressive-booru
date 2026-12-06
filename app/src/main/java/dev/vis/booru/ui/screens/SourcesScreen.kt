@@ -91,6 +91,8 @@ import dev.vis.booru.data.FeedRegistry
 import dev.vis.booru.data.Presets
 import dev.vis.booru.data.Source
 import dev.vis.booru.data.friendlyError
+import dev.vis.booru.data.WebPageException
+import dev.vis.booru.ui.components.SeePageButton
 import dev.vis.booru.ui.Routes
 import dev.vis.booru.ui.components.SourceAvatar
 import dev.vis.booru.ui.components.SettingsAction
@@ -501,6 +503,7 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
     var showKey by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
+    var testPage by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     fun build(): Source? {
@@ -513,6 +516,23 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
             enabled = existing?.enabled ?: true,
             custom = if (type == ApiType.CUSTOM) custom else null,
         )
+    }
+
+    fun runTest() {
+        val s = normalize(build() ?: return)
+        testing = true; testResult = null; testPage = null
+        scope.launch {
+            val result = runCatching { Graph.api.posts(s, "", limit = 5) }
+            testPage = (result.exceptionOrNull() as? WebPageException)?.url
+            testResult = result.fold(
+                { posts ->
+                    if (posts.isEmpty() && s.type == ApiType.CUSTOM) "Failed: the site answered, but no posts were found. Check the post list path and the ID and file fields."
+                    else "Works: got ${posts.size} posts."
+                },
+                { "Failed: ${friendlyError(it)}" },
+            )
+            testing = false
+        }
     }
 
     Scaffold(
@@ -611,20 +631,7 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 OutlinedButton(
                     enabled = !testing && build() != null,
-                    onClick = {
-                        val s = normalize(build() ?: return@OutlinedButton)
-                        testing = true; testResult = null
-                        scope.launch {
-                            testResult = runCatching { Graph.api.posts(s, "", limit = 5) }.fold(
-                                { posts ->
-                                    if (posts.isEmpty() && s.type == ApiType.CUSTOM) "Failed: the site answered, but no posts were found. Check the post list path and the ID and file fields."
-                                    else "Works: got ${posts.size} posts."
-                                },
-                                { "Failed: ${friendlyError(it)}" },
-                            )
-                            testing = false
-                        }
-                    },
+                    onClick = { runTest() },
                     shapes = ButtonDefaults.shapes(),
                 ) { Text(if (testing) "Testing…" else "Test") }
                 Button(
@@ -642,6 +649,7 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
             testResult?.let {
                 Text(it, color = if (it.startsWith("Works")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             }
+            testPage?.let { SeePageButton(it, onDone = { runTest() }) }
             Spacer(Modifier.height(24.dp))
         }
     }

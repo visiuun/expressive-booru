@@ -12,10 +12,15 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.Cache
+import okhttp3.CacheControl
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.io.IOException
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
@@ -26,18 +31,35 @@ import java.util.concurrent.TimeUnit
 val AppJson = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false; coerceInputValues = true }
 
 /** Talks to every supported booru API and maps the responses to [Post]. */
-class BooruApi(cacheDir: File) {
+class BooruApi(
+    cacheDir: File,
+    /** The system WebView's user agent; sites behind a bot check get this, as their clearance cookie is tied to it. */
+    browserUserAgentProvider: () -> String? = { null },
+    /** Cookies shared with the in-app browser, so passing a check or signing in there carries over. */
+    private val cookies: CookieJar = CookieJar.NO_COOKIES,
+    /** Whether the in-app browser holds a bot-check clearance (Cloudflare's cf_clearance) for a host. */
+    private val hasClearance: (HttpUrl) -> Boolean = { false },
+) {
 
     val userAgent = "ExpressiveBooru/${BuildConfig.VERSION_NAME} (by anonymous)"
+    val browserUserAgent: String? by lazy { runCatching(browserUserAgentProvider).getOrNull()?.takeIf { it.isNotBlank() } }
+
+    /** Hosts that answered a web page to the app's user agent but API data to the browser's. */
+    private val browserHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun wantsBrowser(url: HttpUrl) = url.host in browserHosts || hasClearance(url)
 
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(40, TimeUnit.SECONDS)
         .cache(Cache(cacheDir.resolve("http"), 32L * 1024 * 1024))
+        .cookieJar(cookies)
         .addInterceptor { chain ->
             val req = chain.request()
             val b = req.newBuilder()
-            if (req.header("User-Agent") == null) b.header("User-Agent", userAgent)
+            val browserUa = if (wantsBrowser(req.url)) browserUserAgent else null
+            if (browserUa != null) b.header("User-Agent", browserUa)
+            else if (req.header("User-Agent") == null) b.header("User-Agent", userAgent)
             // Nozomi's image hosts only answer requests that come from nozomi.la.
             if (req.header("Referer") == null && req.url.host.endsWith(NOZOMI_CDN)) b.header("Referer", "https://nozomi.la/")
             chain.proceed(b.build())
@@ -194,27 +216,43 @@ class BooruApi(cacheDir: File) {
             b.header("Authorization", Credentials.basic(source.user, source.apiKey))
         }
         val req = b.build()
+        val body = fetch(source, req)
+        if (!AutoSetup.isWebPage(body)) return@withContext body
+        // A bot check or block page. Many let a browser through where an app is stopped, so try once
+        // more as the browser before asking the user to look at the page.
+        val host = req.url.host
+        if (browserUserAgent != null && !wantsBrowser(req.url)) {
+            browserHosts += host
+            val again = runCatching { fetch(source, req.newBuilder().cacheControl(CacheControl.FORCE_NETWORK).build()) }.getOrNull()
+            if (again != null && !AutoSetup.isWebPage(again)) return@withContext again
+            browserHosts -= host
+        }
+        throw WebPageException(AutoSetup.notJson(body)!! + ".", url)
+    }
+
+    private suspend fun fetch(source: Source, req: Request): String {
         var attempt = 0
         while (true) {
             val r = client.newCall(req).execute()
             val code = r.code
             // Throttling looks like 429 / 5xx, and on Safebooru-style sites like an HTML "404 Not Found"
             // from the API after a burst of requests. Back off and retry rather than lose the page.
-            val throttled = code == 429 || code in 500..599 || (code == 404 && url.contains("page=dapi"))
+            val challenge = r.header("cf-mitigated") == "challenge"
+            val throttled = !challenge && (code == 429 || code in 500..599 || (code == 404 && req.url.toString().contains("page=dapi")))
             if (throttled && attempt < RETRIES) {
                 r.close()
                 delay(RETRY_BASE_MS shl attempt)
                 attempt++
                 continue
             }
-            return@withContext r.use { checked(source, it) }
+            return r.use { checked(source, it) }
         }
-        @Suppress("UNREACHABLE_CODE")
-        error("unreachable")
     }
 
     private fun checked(source: Source, r: okhttp3.Response): String {
         val body = r.body?.string().orEmpty()
+        // Cloudflare and friends answer their checks with 403 / 503 and a web page; that is not a key problem.
+        if ((r.code == 403 || r.code == 503) && AutoSetup.isWebPage(body)) return body
         when {
             r.code == 401 || r.code == 403 -> throw ApiException(
                 errorMessage(body) ?: if (source.hasAuth) "${source.name} rejected your API key (HTTP ${r.code})." else "${source.name} needs an API key (HTTP ${r.code}).",
