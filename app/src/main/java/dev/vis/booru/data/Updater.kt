@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
 import dev.vis.booru.BuildConfig
+import dev.vis.booru.Graph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,9 +20,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
+import okhttp3.Request
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.coroutines.coroutineContext
@@ -38,20 +43,47 @@ object Updater {
 
     val currentVersion: String get() = BuildConfig.VERSION_NAME
 
-    private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 15_000
-        readTimeout = 30_000
-        setRequestProperty("User-Agent", "ExpressiveBooru/${BuildConfig.VERSION_NAME}")
+    /** An answer from GitHub: [close] it when done. */
+    private class Answer(val code: Int, val length: Long, val body: InputStream, val close: () -> Unit)
+
+    /**
+     * Asks GitHub. With private connections on this goes through the app's own encrypted client;
+     * otherwise through Android's, as it always has.
+     */
+    private fun get(url: String, accept: String? = null): Answer {
+        val agent = "ExpressiveBooru/${BuildConfig.VERSION_NAME}"
+        if (PrivateNet.on) {
+            val request = Request.Builder().url(url).header("User-Agent", agent)
+                .cacheControl(CacheControl.Builder().noStore().build())
+                .apply { if (accept != null) header("Accept", accept) }
+                .build()
+            val r = Graph.api.client.newCall(request).execute()
+            val body = r.body
+            return Answer(r.code, body?.contentLength() ?: -1, body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))) { r.close() }
+        }
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", agent)
+            if (accept != null) setRequestProperty("Accept", accept)
+        }
+        return try {
+            val code = conn.responseCode
+            Answer(code, conn.contentLengthLong, if (code in 200..299) conn.inputStream else ByteArrayInputStream(ByteArray(0))) { conn.disconnect() }
+        } catch (e: IOException) {
+            conn.disconnect()
+            throw e
+        }
     }
 
     /** Returns the latest release if it is newer than the running build, otherwise null. */
     suspend fun check(): Release? = withContext(Dispatchers.IO) {
-        val conn = open("https://api.github.com/repos/$REPO/releases/latest")
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        val answer = get("https://api.github.com/repos/$REPO/releases/latest", "application/vnd.github+json")
         try {
-            if (conn.responseCode == 404) return@withContext null
-            if (conn.responseCode !in 200..299) throw IOException("GitHub returned HTTP ${conn.responseCode}")
-            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            if (answer.code == 404) return@withContext null
+            if (answer.code !in 200..299) throw IOException("GitHub returned HTTP ${answer.code}")
+            val json = JSONObject(answer.body.bufferedReader().use { it.readText() })
             val version = json.optString("tag_name").removePrefix("v").removePrefix("V")
             val assets = json.optJSONArray("assets") ?: return@withContext null
             val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
@@ -65,7 +97,7 @@ object Updater {
                 pageUrl = json.optString("html_url", REPO_URL),
             )
         } finally {
-            conn.disconnect()
+            answer.close()
         }
     }
 
@@ -100,12 +132,11 @@ object Updater {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "expressive-booru-${release.version}.apk")
-        val conn = open(release.apkUrl)
+        val answer = get(release.apkUrl)
         try {
-            conn.instanceFollowRedirects = true
-            if (conn.responseCode !in 200..299) throw IOException("Download failed (HTTP ${conn.responseCode})")
-            val total = conn.contentLengthLong.takeIf { it > 0 } ?: release.size
-            conn.inputStream.use { input ->
+            if (answer.code !in 200..299) throw IOException("Download failed (HTTP ${answer.code})")
+            val total = answer.length.takeIf { it > 0 } ?: release.size
+            answer.body.use { input ->
                 file.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
                     var done = 0L
@@ -120,7 +151,7 @@ object Updater {
                 }
             }
         } finally {
-            conn.disconnect()
+            answer.close()
         }
         file
     }

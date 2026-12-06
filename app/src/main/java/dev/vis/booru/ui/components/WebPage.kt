@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import dev.vis.booru.data.WebCookies
+import dev.vis.booru.data.WebPrivacy
 
 /** "See page": opens the address a site answered with a web page, so a bot check can be passed or a sign-in made. */
 @Composable
@@ -81,10 +83,12 @@ fun WebPageDialog(url: String, onClose: () -> Unit, onDone: () -> Unit) {
                 override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress }
                 override fun onReceivedTitle(view: WebView, t: String?) { if (!t.isNullOrBlank()) title = t }
             }
-            loadUrl(url)
         }
     }
-    DisposableEffect(Unit) { onDispose { WebCookies.flush(); web.destroy() } }
+    // With private connections on, the page loads through the app's own encrypted lookups, or not at all.
+    var blocked by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (WebPrivacy.enter()) web.loadUrl(url) else blocked = true }
+    DisposableEffect(Unit) { onDispose { WebCookies.flush(); web.destroy(); WebPrivacy.exit() } }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Scaffold(
@@ -111,7 +115,12 @@ fun WebPageDialog(url: String, onClose: () -> Unit, onDone: () -> Unit) {
         ) { pad ->
             Column(Modifier.padding(pad).fillMaxSize()) {
                 if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-                AndroidView({ web }, Modifier.fillMaxSize())
+                if (blocked) {
+                    Text(
+                        "This phone's WebView can't use private connections, so the page wasn't opened. Update Android System WebView, or turn off Private connections in Settings to see it.",
+                        modifier = Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else AndroidView({ web }, Modifier.fillMaxSize())
             }
         }
     }

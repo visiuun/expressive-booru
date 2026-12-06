@@ -6,6 +6,28 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VpnLock
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextOverflow
+import dev.vis.booru.data.DnsProvider
+import dev.vis.booru.data.PrivateNet
+import dev.vis.booru.data.Protection
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -152,6 +174,7 @@ fun SettingsScreen(nav: NavHostController, s: AppSettings) {
                 }
             }
         }
+        item { PrivacyGroup(m) }
         item {
             val dyn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             val accents = Accent.entries.filter { dyn || it != Accent.WALLPAPER }
@@ -262,6 +285,94 @@ fun SettingsScreen(nav: NavHostController, s: AppSettings) {
                 }
             }
         }
+    }
+}
+
+/**
+ * Private connections: encrypted lookups and hidden site names inside the app, optionally through Tor.
+ * The dialog behind "Check protection" says plainly what the network can still see.
+ */
+@Composable
+private fun PrivacyGroup(modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    val net by PrivateNet.config.collectAsState()
+    val sources by Graph.sources.items.collectAsState()
+    var checking by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<Protection?>(null) }
+    var address by remember(net.proxyAddress) { mutableStateOf(net.proxyAddress) }
+    LaunchedEffect(address) { delay(700); if (address != net.proxyAddress) PrivateNet.update { it.copy(proxyAddress = address.trim()) } }
+
+    val rows = if (net.on) 4 else 1
+    SettingsGroup("Privacy", modifier) {
+        SettingsSwitch(
+            "Private connections",
+            "Encrypted lookups and hidden site names. Skips Android's own DNS and download manager.",
+            Icons.Rounded.Lock, MaterialShapes.Cookie12Sided, 0, rows, net.on,
+        ) { on -> PrivateNet.update { it.copy(on = on) } }
+        if (net.on) {
+            SettingsSwitch(
+                "Route through Tor",
+                "Hides which servers you connect to as well. Slower, and the Orbot app must be running.",
+                Icons.Rounded.VpnLock, MaterialShapes.Clover8Leaf, 1, rows, net.proxy,
+            ) { on -> PrivateNet.update { it.copy(proxy = on) } }
+            if (net.proxy) {
+                SettingsBlock("Proxy address", "Orbot listens on ${PrivateNet.TOR_ADDRESS}. Any SOCKS5 proxy works.", Icons.Rounded.Hub, MaterialShapes.Cookie6Sided, 2, rows) {
+                    OutlinedTextField(
+                        value = address, onValueChange = { address = it },
+                        placeholder = { Text(PrivateNet.TOR_ADDRESS) }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                SettingsBlock("Encrypted DNS", "Who looks up site names for you, instead of your network", Icons.Rounded.Dns, MaterialShapes.Cookie6Sided, 2, rows) {
+                    ConnectedChoice(DnsProvider.entries, net.provider, { it.label }, { p -> PrivateNet.update { it.copy(provider = p) } }, Modifier.fillMaxWidth())
+                }
+            }
+            SettingsAction(
+                "Check protection", if (checking) "Checking…" else "What your network can and can't see",
+                Icons.Rounded.Shield, MaterialShapes.Sunny, 3, rows,
+            ) {
+                if (!checking) scope.launch {
+                    checking = true
+                    report = PrivateNet.check(Graph.api.client, sources.filter { it.enabled })
+                    checking = false
+                }
+            }
+        }
+    }
+
+    report?.let { r ->
+        AlertDialog(
+            onDismissRequest = { report = null },
+            icon = { Icon(if (r.ok) Icons.Rounded.Shield else Icons.Rounded.GppMaybe, null) },
+            title = { Text(if (r.ok) "Protection" else "Not protected") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(r.summary, style = MaterialTheme.typography.bodyMedium)
+                    if (r.hosts.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Where it says \"Name visible\", your network can still read the site's name when you connect: that site doesn't support hiding it. " +
+                                "It always sees the servers' addresses and how much data moves. Route through Tor hides those too.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        r.hosts.forEach { h ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(h.host, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    when (h.hidden) { true -> "Name hidden"; false -> "Name visible"; null -> "No answer" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (h.hidden == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { report = null }) { Text("Done") } },
+        )
     }
 }
 

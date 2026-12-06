@@ -63,6 +63,10 @@ object SavedDownloads {
     fun sweep(context: Context) {
         val app = context.applicationContext
         worker.execute {
+            // Half-finished files from in-app downloads that were cut short (the app was killed).
+            if (!PrivateDownloads.busy) runCatching {
+                incomingDir(app)?.listFiles { f -> f.name.startsWith(PrivateDownloads.PREFIX) }?.forEach { it.delete() }
+            }
             val ids = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.keys.mapNotNull { it.toLongOrNull() }
             if (ids.isEmpty()) return@execute
             val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -127,6 +131,34 @@ object SavedDownloads {
 
     private fun finishFile(context: Context, id: Long, pending: PendingDownload, file: File) {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val (saved, mime) = store(context, pending, file)
+        dm.remove(id) // drops the temporary copy and its notification
+        if (saved != null) notifySaved(context, id, pending.name, saved, mime)
+    }
+
+    /**
+     * Finishes a file the app downloaded itself ([PrivateDownloads]): tags it, moves it to Downloads
+     * and says so. [file] is null, or not real media, when the download didn't work. Returns whether it was saved.
+     */
+    fun settle(context: Context, id: Long, pending: PendingDownload, file: File?): Boolean {
+        val real = file?.takeIf { it.exists() && !MediaSniffer.isPage(it) }
+        if (real == null) {
+            notifyFailed(context, id, pending.name)
+            return false
+        }
+        val name = MediaSniffer.ext(real)?.let { MediaSniffer.withExt(pending.name, it) } ?: pending.name
+        return try {
+            val (saved, mime) = store(context, pending.copy(name = name), real)
+            if (saved != null) notifySaved(context, id, name, saved, mime)
+            true
+        } catch (e: Exception) {
+            notifyFailed(context, id, pending.name)
+            false
+        }
+    }
+
+    /** Writes the post's tags into [file] where the format allows and publishes it; returns its URI and type. */
+    private fun store(context: Context, pending: PendingDownload, file: File): Pair<Uri?, String> {
         val ext = pending.name.substringAfterLast('.', "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
         val tagged = if (ext in TAGGABLE && file.length() <= MAX_TAGGED_BYTES) {
@@ -136,8 +168,7 @@ object SavedDownloads {
         val saved = publish(context, pending.name, mime) { out ->
             if (tagged != null) out.write(tagged) else file.inputStream().use { it.copyTo(out) }
         }
-        dm.remove(id) // drops the temporary copy and its notification
-        if (saved != null) notifySaved(context, id, pending.name, saved, mime)
+        return saved to mime
     }
 
     /** Writes into Downloads/Expressive Booru; returns a content URI to open it, when there is one. */

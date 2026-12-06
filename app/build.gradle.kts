@@ -23,8 +23,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 18
-        versionName = "1.4.6"
+        versionCode = 19
+        versionName = "1.5.0"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -96,6 +96,8 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.9.0")
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.browser:browser:1.8.0")
+    // Routes the in-app browser through the app's private connections.
+    implementation("androidx.webkit:webkit:1.15.0")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
@@ -110,6 +112,10 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-gif:3.3.0")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // TLS with Encrypted Client Hello for private connections, on every Android version (the platform's own needs Android 17).
+    // Check PrivateTls when updating: it turns ECH on through the policy this version reads from the trust manager.
+    // The on-device PrivateNetTest fails if that stops working.
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // On-device Gemini Nano for "Set up from documentation"; unused on phones without AICore.

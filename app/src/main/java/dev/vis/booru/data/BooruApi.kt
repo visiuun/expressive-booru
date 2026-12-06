@@ -49,7 +49,8 @@ class BooruApi(
 
     private fun wantsBrowser(url: HttpUrl) = url.host in browserHosts || hasClearance(url)
 
-    val client: OkHttpClient = OkHttpClient.Builder()
+    /** The client as configured here; [client] is this, or its private-connections variant. */
+    private val base: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(40, TimeUnit.SECONDS)
         .cache(Cache(cacheDir.resolve("http"), 32L * 1024 * 1024))
@@ -65,6 +66,23 @@ class BooruApi(
             chain.proceed(b.build())
         }
         .build()
+
+    @Volatile private var current: Lazy<OkHttpClient> = lazyOf(base)
+
+    /**
+     * The client for every request the app makes: API calls, images, video, downloads and update
+     * checks. Ask for it each time instead of keeping it, as it changes with the network settings.
+     */
+    val client: OkHttpClient get() = current.value
+
+    /** Switches every later request to the client [make] builds from the plain one (see [PrivateNet.client]). */
+    fun reconfigure(make: (OkHttpClient) -> OkHttpClient) {
+        // Built on first use, off the main thread: private connections load a TLS library.
+        current = lazy { make(base) }
+        // Idle connections made the old way must not be picked up again. Closing sockets is network
+        // work, so it happens off the main thread.
+        base.dispatcher.executorService.execute { base.connectionPool.evictAll() }
+    }
 
     /** The first page of a query; for previews and connection tests. Feeds page with [page]. */
     suspend fun posts(source: Source, tags: String, limit: Int = PAGE_SIZE): List<Post> = page(source, tags, null, limit).posts
@@ -678,7 +696,10 @@ internal fun JsonObject.bool(k: String): Boolean? = when (str(k)?.lowercase()) {
 
 fun friendlyError(t: Throwable): String = when (t) {
     is ApiException -> t.message ?: "Request failed"
+    is PrivateDnsException -> t.message ?: "Encrypted DNS can't be reached."
     is java.net.UnknownHostException -> "No connection. Check your internet and try again."
+    is java.net.ConnectException ->
+        if (PrivateNet.config.value.usesProxy) PrivateNet.proxyDown(PrivateNet.config.value) else t.message ?: "Network error"
     is java.net.SocketTimeoutException -> "The site took too long to answer."
     is IOException -> t.message ?: "Network error"
     else -> t.message ?: t.javaClass.simpleName

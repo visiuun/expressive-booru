@@ -85,6 +85,7 @@ Tag names use underscores instead of spaces. Each site has its own tag names (`c
 - **Favorites** across every site, kept on your phone, filterable by site and tags
 - **Saved searches** and search history
 - **Content filters**: choose which ratings you see (General, Sensitive, Questionable, Explicit), blacklist tags, and blur NSFW thumbnails. Sites without ratings (Nozomi) only show when all four ratings are on
+- **Private connections** (optional): site lookups are encrypted inside the app, site names are hidden from your network where the site supports it, and nothing goes through Android's own DNS or download manager. One more switch sends everything through **Tor**. See [Privacy](#privacy)
 - **Open links** from the browser or share them to the app: a post link opens that post, a search link opens that search
 - **Backup**: export and import your favorites, saved searches and custom sites as one file
 - **Automatic updates** straight from this repository's releases
@@ -137,8 +138,27 @@ The app checks this repository's **Releases** when it starts (at most every 6 ho
 
 - **No accounts, ads, analytics or trackers.** Favorites, history, downloads and settings stay on your phone.
 - The app only talks to the sites you browse. API keys are stored on your phone, sent only to their own site, and **never** included in backups.
-- Downloads go through Android's own download manager.
+- Downloads go through Android's own download manager, or through the app itself when private connections are on.
 - The update check is a single anonymous request to the public GitHub API, and can be turned off.
+
+### Private connections
+
+Turn it on in *Settings → Privacy*. It covers everything the app does online: browsing, images, video, tag suggestions, downloads, the update check and the in-app browser.
+
+| What your network (Wi-Fi owner, mobile carrier, ISP) can see | Off | On | On, with Tor |
+|---|---|---|---|
+| Pages, searches, images and videos | No (HTTPS) | No | No |
+| Which sites you look up (DNS) | Yes, unless Android's Private DNS is set | No | No |
+| The site's name when you connect | Yes | No, on sites that support it | No |
+| The servers' addresses and how much data moves | Yes | Yes | No, only that you use Tor |
+
+- **Lookups** go over DNS over HTTPS to Cloudflare, Quad9 or Mullvad, whichever you pick. That provider sees the names instead of your network. Android's own DNS is not used at all.
+- **Site names** are hidden with Encrypted Client Hello. The site has to support it; about half of the built-in sites do. *Check protection* in the same settings lists every site and says which.
+- **Downloads** are fetched by the app instead of Android's download manager, so Android keeps no list of what was downloaded. The files still land in your Downloads folder.
+- **Route through Tor** needs the [Orbot](https://orbot.app) app running. It is slower, and some sites turn Tor visitors away. Any other SOCKS5 proxy works too.
+- **It never falls back.** If the private route doesn't work, the request fails and says so.
+
+Not covered: links you choose to open in your browser, and what Android shows anyway (the downloaded files, notifications).
 
 ## Compatibility
 

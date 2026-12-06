@@ -19,7 +19,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Saves originals through the system DownloadManager into Downloads/Expressive Booru.
+ * Saves originals into Downloads/Expressive Booru: through the system DownloadManager, or through
+ * the app's own connections when private connections are on ([PrivateDownloads]).
  * Name: "[artist] - <md5>_<platform>.<ext>", or just "<md5>_<platform>.<ext>"
  * when the site can't tell which tag is the artist (TBIB, HypnoHub). A single-tag bulk download passes
  * its tag as the artist for those.
@@ -46,10 +47,19 @@ object Downloader {
         val app = context.applicationContext
         val source = Graph.sources.get(post.sourceId)
         val url = post.fileUrl ?: post.videoUrl ?: post.sampleUrl ?: throw IllegalStateException("This post has no downloadable file")
-        val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val name = fileName(post, source, url, artistHint)
         // Lands in the app's folder first so the tags can be written in, then moves to Downloads (see SavedDownloads).
         val incoming = SavedDownloads.incomingDir(app) ?: throw IllegalStateException("Storage isn't available")
+        val artists = post.artists.ifEmpty { listOfNotNull(artistHint) }
+        val pending = PendingDownload(name, post.tags, artists, source?.postPageUrl(post.id), url)
+        if (PrivateNet.on) {
+            // Android's download manager is a system service with its own lookups and its own record
+            // of what was fetched. With private connections on, the app downloads the file itself.
+            PrivateDownloads.enqueue(app, url, source?.let { it.web + "/" }, pending)
+            Graph.downloadLog.add(post)
+            return name
+        }
+        val dm = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val req = DownloadManager.Request(Uri.parse(url))
             .setTitle(name)
             .setDescription("Expressive Booru download")
@@ -60,8 +70,7 @@ object Downloader {
             .setDestinationUri(Uri.fromFile(File(incoming, "${System.nanoTime()}_$name")))
         source?.let { req.addRequestHeader("Referer", it.web + "/") }
         val id = dm.enqueue(req)
-        val artists = post.artists.ifEmpty { listOfNotNull(artistHint) }
-        SavedDownloads.remember(app, id, PendingDownload(name, post.tags, artists, source?.postPageUrl(post.id), url))
+        SavedDownloads.remember(app, id, pending)
         Graph.downloadLog.add(post)
         return name
     }
@@ -162,11 +171,13 @@ object BulkDownloader {
             } catch (e: CancellationException) {
                 p = p.copy(done = true, error = "Stopped")
                 _state.value = p
+                PrivateDownloads.settleIfIdle()
                 throw e
             } catch (e: Exception) {
                 p = p.copy(done = true, error = friendlyError(e))
             }
             _state.value = p
+            PrivateDownloads.settleIfIdle()
             Toast.makeText(
                 app,
                 if (p.error != null && p.error != "Stopped") "Download all stopped: ${p.error} (${p.queued} queued)"
