@@ -126,7 +126,7 @@ class AutoSetup(private val api: BooruApi, private val context: android.content.
     /** Ask the on-device AI for the settings: Gemma when it's downloaded, otherwise Gemini Nano. */
     private suspend fun askAi(docs: String, base: String, gemma: Boolean): CustomApi {
         val prompt = """
-            You configure an image board client. From the API documentation below, output ONE JSON object and nothing else, with these keys:
+            You configure an image board client. From the API documentation below, output ONE plain JSON object and nothing else (no comments, no explanations, no code fences; every value a JSON string or number), with these keys:
             "postsUrl": URL template to list/search posts, using {base} for $base, {tags} for the search, {page}, {limit}; must return JSON,
             "firstPage": 0 or 1, "tagSeparator": usually " ",
             "postsPath": dot path to the array of posts in the response, "" if the response is the array,
@@ -137,8 +137,8 @@ class AutoSetup(private val api: BooruApi, private val context: android.content.
             ${condense(docs)}
         """.trimIndent()
         val text = if (gemma) GemmaModel.generate(context!!, prompt) else nano(prompt)
-        val json = JSON_OBJECT.find(text)?.value ?: throw ApiException("The AI didn't return settings")
-        return parseAnswer(json, base)
+        val json = JSON_OBJECT.find(cleanJson(text))?.value ?: throw ApiException("the AI didn't return settings")
+        return runCatching { parseAnswer(json, base) }.getOrElse { throw ApiException("the AI's answer wasn't valid settings") }
     }
 
     /** Gemini Nano's answer; throws [NanoUnavailable] when it isn't ready on this phone. */
@@ -268,6 +268,35 @@ class AutoSetup(private val api: BooruApi, private val context: android.content.
     }
 
     companion object {
+        /**
+         * Small models dress JSON up: `// notes`, `/* notes */`, trailing commas, code fences.
+         * Strip those (outside strings) so the answer parses.
+         */
+        fun cleanJson(text: String): String {
+            val out = StringBuilder(text.length)
+            var i = 0
+            var inString = false
+            while (i < text.length) {
+                val ch = text[i]
+                if (inString) {
+                    out.append(ch)
+                    if (ch == '\\' && i + 1 < text.length) { out.append(text[i + 1]); i += 2; continue }
+                    if (ch == '"') inString = false
+                    i++; continue
+                }
+                when {
+                    ch == '"' -> { inString = true; out.append(ch); i++ }
+                    ch == '/' && text.getOrNull(i + 1) == '/' -> { while (i < text.length && text[i] != '\n') i++ }
+                    ch == '/' && text.getOrNull(i + 1) == '*' -> {
+                        val end = text.indexOf("*/", i + 2)
+                        i = if (end < 0) text.length else end + 2
+                    }
+                    else -> { out.append(ch); i++ }
+                }
+            }
+            return out.toString().replace(Regex(""",\s*([}\]])"""), "$1")
+        }
+
         /** An HTML document (a bot check, sign-in wall or error page) rather than JSON or XML. */
         fun isWebPage(body: String): Boolean {
             val t = body.trimStart()

@@ -22,3 +22,23 @@ class NotJsonTest {
         assertEquals(false, AutoSetup.isWebPage("""<?xml version="1.0"?><posts/>"""))
     }
 }
+
+class CleanJsonTest {
+    @Test fun commentsAndTrailingCommasAreDropped() {
+        val ai = """
+            ```json
+            {
+              "postsUrl": "{base}/posts.json?tags={tags}&page={page}&limit={limit}",
+              "firstPage": 0,
+              // Assuming the first page is 0 (or 1), check docs
+              "postPage": "https://site.example/posts/{id}", /* the web page */
+              "tagSeparator": " // not a comment ",
+            }
+            ```
+        """.trimIndent()
+        val o = AppJson.parseToJsonElement(Regex("""\{[\s\S]*\}""").find(AutoSetup.cleanJson(ai))!!.value) as kotlinx.serialization.json.JsonObject
+        assertEquals("\"https://site.example/posts/{id}\"", o["postPage"].toString())
+        assertEquals("\" // not a comment \"", o["tagSeparator"].toString())
+        assertEquals("0", o["firstPage"].toString())
+    }
+}
