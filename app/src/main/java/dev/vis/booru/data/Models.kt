@@ -89,7 +89,7 @@ data class Source(
         ApiType.NOZOMI -> "$web/post/$id.html"
         ApiType.PHILOMENA -> "$web/images/$id"
         ApiType.SHIMMIE -> "$web/post/view/$id"
-        ApiType.CUSTOM -> custom?.postPage?.ifBlank { null }?.let { CustomApi.fill(it, this, id = id.toString()) } ?: web
+        ApiType.CUSTOM -> custom?.let { CustomApi.fill(CustomApi.webPage(it.postPage, it.postsUrl), this, id = id.toString()) } ?: web
     }
 
     /** The site's own icon; the avatar falls back to a monogram when it doesn't load. */
@@ -154,6 +154,31 @@ data class CustomApi(
                 .replace("{limit}", "$limit").replace("{offset}", "${page * limit}")
                 .replace("{user}", enc(s.user)).replace("{key}", enc(s.apiKey))
                 .replace("{term}", enc(term)).replace("{id}", enc(id))
+        }
+
+        /**
+         * A post page template that opens the website, not the API. The AI (and people) often copy the
+         * API's form, like `{base}/posts/{id}.json` or `.../index.php?page=dapi&...`, which shows raw JSON
+         * in the browser. Strip the data format, point it at {web}, and when it is still an API address
+         * (or has no {id}) use the page the site's software normally has, judged from [postsUrl].
+         */
+        fun webPage(template: String, postsUrl: String = ""): String {
+            var t = template.trim().replace("{base}", "{web}")
+            // A data format: "/posts/{id}.json", "?format=json", "&json=1", "&api_version=2".
+            t = t.replace(Regex("""\.(json|xml)(?=$|[?#])""", RegexOption.IGNORE_CASE), "")
+            t = t.replace(Regex("""([?&])(format=(json|xml)|json=1|api_version=\d+)(&|$)""", RegexOption.IGNORE_CASE)) { m ->
+                if (m.groupValues[4] == "&") m.groupValues[1] else ""
+            }.trimEnd('?', '&')
+            val api = Regex("""page=dapi|/api/|/api$|\.json|\.xml""", RegexOption.IGNORE_CASE).containsMatchIn(t)
+            if (t.isNotBlank() && "{id}" in t && !api) return t
+            val p = postsUrl.lowercase()
+            return when {
+                "page=dapi" in p -> "{web}/index.php?page=post&s=view&id={id}"
+                "/post.json" in p || "/post/index" in p -> "{web}/post/show/{id}"
+                "/api/v1/json" in p -> "{web}/images/{id}"
+                "/api/danbooru" in p -> "{web}/post/view/{id}"
+                else -> "{web}/posts/{id}"
+            }
         }
 
         /** Starting points for common software, so only the address needs changing. */

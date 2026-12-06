@@ -125,7 +125,7 @@ class AutoSetup(private val api: BooruApi, private val context: android.content.
             "postsPath": dot path to the array of posts in the response, "" if the response is the array,
             "idField", "fileField", "sampleField", "previewField", "tagsField", "widthField", "heightField", "ratingField", "scoreField", "md5Field", "extField", "sourceField", "createdField": dot paths inside one post ("" if absent),
             "autocompleteUrl": URL template with {term} for tag suggestions or "", "autocompletePath", "autocompleteNameField", "autocompleteCountField",
-            "postPage": URL template of a post's web page using {web} and {id}.
+            "postPage": URL template of the post's normal HTML page that a person opens in a web browser, using {web} and {id}; NOT an API URL, no .json, no format/json parameters (e.g. {web}/posts/{id} or {web}/index.php?page=post&s=view&id={id}).
             Documentation:
             ${condense(docs)}
         """.trimIndent()
@@ -168,10 +168,14 @@ class AutoSetup(private val api: BooruApi, private val context: android.content.
     }
 
     /** Prefer the AI's URLs; field paths get settled against the live response afterwards. */
-    private fun merge(family: CustomApi, ai: CustomApi) = ai.copy(
-        postsUrl = ai.postsUrl.takeIf { "{" in it } ?: family.postsUrl,
-        autocompleteUrl = ai.autocompleteUrl.ifBlank { family.autocompleteUrl },
-    )
+    private fun merge(family: CustomApi, ai: CustomApi): CustomApi {
+        val posts = ai.postsUrl.takeIf { "{" in it } ?: family.postsUrl
+        return ai.copy(
+            postsUrl = posts,
+            autocompleteUrl = ai.autocompleteUrl.ifBlank { family.autocompleteUrl },
+            postPage = CustomApi.webPage(ai.postPage.replace(Regex("https?://[^/{]+"), "{web}"), posts),
+        )
+    }
 
     /** The list of posts in a live response: its path and first post. */
     private suspend fun sample(s: Source): Pair<String, JsonObject> {
