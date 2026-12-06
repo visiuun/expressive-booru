@@ -96,6 +96,7 @@ import me.saket.telephoto.zoomable.zoomable
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -522,15 +523,21 @@ private fun VideoPage(
     val playback = rememberPlayback(player)
     val zoom = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = 6f))
     // Tell the zoom where the picture actually is inside the letterbox, so it pans to its edges.
-    LaunchedEffect(zoom, playback.videoWidth, playback.videoHeight) {
-        if (playback.videoWidth > 0 && playback.videoHeight > 0) {
+    // It has to be the size the player draws the video at (fitted to the screen, small videos
+    // enlarged), not the video's own size: given a size smaller than the screen, the zoom takes
+    // the content to be drawn that small and enlarges it to fit, on top of the player's own fit.
+    // Videos smaller than the screen came out zoomed in and cropped.
+    var area by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(zoom, playback.videoWidth, playback.videoHeight, area) {
+        if (playback.videoWidth > 0 && playback.videoHeight > 0 && area.width > 0 && area.height > 0) {
+            val fit = minOf(area.width.toFloat() / playback.videoWidth, area.height.toFloat() / playback.videoHeight)
             zoom.setContentLocation(
-                ZoomableContentLocation.scaledInsideAndCenterAligned(Size(playback.videoWidth.toFloat(), playback.videoHeight.toFloat())),
+                ZoomableContentLocation.scaledInsideAndCenterAligned(Size(playback.videoWidth * fit, playback.videoHeight * fit)),
             )
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onSizeChanged { area = it }) {
         AndroidView(
             factory = { ctx ->
                 (android.view.LayoutInflater.from(ctx).inflate(R.layout.zoomable_player, null, false) as PlayerView).apply {
