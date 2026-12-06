@@ -254,6 +254,16 @@ data class Post(
             // Philomena namespaces artists ("artist:name"); file names and metadata want just the name.
             .map { it.removePrefix("artist:") }
 
+    /** This post with [names] (tags of its own) counted as its artists, whatever group they were in. */
+    fun withArtistTags(names: Collection<String>): Post {
+        val found = names.toSet()
+        if (found.isEmpty()) return this
+        val groups = tagGroups ?: mapOf(TagCategory.GENERAL to tags)
+        val rest = groups.mapValues { (category, list) -> if (category == TagCategory.ARTIST) list else list.filterNot { it in found } }
+        val sorted = rest + (TagCategory.ARTIST to (groups[TagCategory.ARTIST].orEmpty() + found).distinct())
+        return copy(tagGroups = sorted.filterValues { it.isNotEmpty() }.toSortedMap(compareBy { it.ordinal }))
+    }
+
     /** URL to show in the viewer for an image post. Animated GIFs always use the original. */
     fun viewerUrl(original: Boolean): String? = when {
         isGif -> fileUrl ?: sampleUrl

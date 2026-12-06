@@ -395,6 +395,19 @@ class BooruApi(
         return if (source.type == ApiType.GELBOORU) runCatching { artistsFromDanbooru(typed) }.getOrDefault(typed) else typed
     }
 
+    private val artistFinder = ArtistFinder(this)
+
+    /**
+     * [withTagTypes], then every other way of telling which of a post's tags is the artist
+     * ([ArtistFinder]). For downloads, which are named after the artist: slower than
+     * [withTagTypes], and never fails (a post nothing is known about comes back as it was).
+     */
+    suspend fun withArtists(source: Source, posts: List<Post>): List<Post> =
+        artistFinder.fill(source, runCatching { withTagTypes(source, posts) }.getOrDefault(posts))
+
+    // Hosts whose post pages turned out not to list tag types; they aren't fetched again.
+    private val pageMisses = ConcurrentHashMap<String, Int>()
+
     private suspend fun siteTagTypes(source: Source, posts: List<Post>): List<Post> {
         val flat = posts.filter { it.tagGroups == null }
         if (flat.isEmpty()) return posts
@@ -426,6 +439,15 @@ class BooruApi(
             source.type == ApiType.GELBOORU -> posts.map { p ->
                 if (p.tagGroups != null) p else runCatching { pageTagTypes(source, p) }.getOrNull()?.let { p.copy(tagGroups = groupTags(p.tags, it)) } ?: p
             }
+            // A custom or Moebooru site that only sent flat tags may still run software whose post
+            // pages list them by type, the way Gelbooru's and Moebooru's do. Worth a few tries per site.
+            source.type == ApiType.CUSTOM || source.type == ApiType.MOEBOORU -> posts.map { p ->
+                if (p.tagGroups != null || (pageMisses[source.host] ?: 0) >= PAGE_TRIES) p else {
+                    val types = runCatching { pageTagTypes(source, p) }.getOrNull()
+                    if (types == null) pageMisses.merge(source.host, 1, Int::plus) else pageMisses.remove(source.host)
+                    types?.let { p.copy(tagGroups = groupTags(p.tags, it)) } ?: p
+                }
+            }
             else -> posts
         }
     }
@@ -435,7 +457,7 @@ class BooruApi(
     }
 
     /** Fills artist / character / copyright groups from Danbooru for posts with an md5 but no artist, 40 per request. */
-    private suspend fun artistsFromDanbooru(posts: List<Post>): List<Post> {
+    internal suspend fun artistsFromDanbooru(posts: List<Post>): List<Post> {
         val danbooru = Presets.all.first { it.type == ApiType.DANBOORU }
         val need = posts.filter { it.artists.isEmpty() && it.md5?.matches(MD5) == true }.map { it.md5!!.lowercase() }.distinct()
         val missing = synchronized(danbooruArtists) { need.filter { it !in danbooruArtists } }
@@ -481,10 +503,10 @@ class BooruApi(
         return synchronized(tagTypeCache) { wanted.associateWith { tagTypeCache[key(it)] ?: TagCategory.GENERAL } }
     }
 
-    /** Gelbooru post pages list every tag as `<li class="tag-type-artist tag">… tags=name">`. */
+    /** Gelbooru and Moebooru post pages list every tag as `<li class="tag-type-artist tag">… tags=name">`. */
     private suspend fun pageTagTypes(source: Source, post: Post): Map<String, TagCategory>? {
         val html = withContext(Dispatchers.IO) {
-            client.newCall(Request.Builder().url("${source.web}/index.php?page=post&s=view&id=${post.id}").build()).execute().use { r ->
+            client.newCall(Request.Builder().url(source.postPageUrl(post.id)).build()).execute().use { r ->
                 if (!r.isSuccessful) null else r.body?.string()
             }
         } ?: return null
@@ -665,6 +687,7 @@ class BooruApi(
         const val PAGE_SIZE = 40
         private const val RETRIES = 4
         private const val RETRY_BASE_MS = 1_000L
+        private const val PAGE_TRIES = 3
         private const val BEFORE = "before:"
         private const val PAGE = "page:"
         private val ORDER_PREFIXES = listOf("order:", "sort:", "ordfav:", "ordpool:", "random:", "randseed:")

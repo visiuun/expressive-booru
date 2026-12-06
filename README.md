@@ -81,7 +81,7 @@ Tag names use underscores instead of spaces. Each site has its own tag names (`c
 - **Post details**: score, size, date, source link and tags grouped by type. Tap a tag to search it, or long-press it to add it to the current search, exclude it, blacklist it or copy it
 - **Download** single posts or **download everything** from a search (up to 3,000 posts), straight to your Downloads folder, named `[artist] - hash_site.ext`. Already downloaded posts are skipped next time
 - **Tags travel with the file**: every downloaded JPEG, PNG and WebP gets the post's tags, artist and link written into its EXIF and XMP metadata, so they show up as *Tags* in Windows and in photo apps like Lightroom, digiKam or Immich. The image itself isn't re-encoded
-- **The artist is always found**: tags are sorted into artist, character, series and general on every site, even where the site's own API doesn't say (it looks them up, or asks Danbooru for mirrored posts)
+- **The artist is always in the file name** when the post has one, on every site, however it is set up. Where a site doesn't say which tag is the artist (Rule34.paheal has no tag types; custom sites only have what their API sends), the app works it out: from tags that say so themselves, from the account in the post's source link, from the same file on Danbooru, and from the tag databases of Danbooru, e621 and Rule34
 - **Favorites** across every site, kept on your phone, filterable by site and tags
 - **Saved searches** and search history
 - **Content filters**: choose which ratings you see (General, Sensitive, Questionable, Explicit), blacklist tags, and blur NSFW thumbnails. Sites without ratings (Nozomi) only show when all four ratings are on
@@ -140,6 +140,7 @@ The app checks this repository's **Releases** when it starts (at most every 6 ho
 - The app only talks to the sites you browse. API keys are stored on your phone, sent only to their own site, and **never** included in backups.
 - Downloads go through Android's own download manager, or through the app itself when private connections are on.
 - The update check is a single anonymous request to the public GitHub API, and can be turned off.
+- To name a download after its artist when the site doesn't say who that is, the app asks Danbooru whether it has the same file, and asks Danbooru, e621 and Rule34 which of the post's tags is an artist's name. Only the file's checksum and tag names are sent.
 
 ### Private connections
 

@@ -85,13 +85,13 @@ object Downloader {
         if (!asked) { asked = true; askPermissions?.invoke() }
     }
 
-    /** Looks up the post's tag types first where the site only gives flat tags, so the artist is in the name. */
+    /** Finds the post's artist first, by every means there is ([BooruApi.withArtists]), so it is in the name. */
     fun download(context: Context, post: Post) {
         val app = context.applicationContext
         requestPermissionsOnce()
         scope.launch {
             val typed = Graph.sources.get(post.sourceId)
-                ?.let { s -> runCatching { Graph.api.withTagTypes(s, listOf(post)).first() }.getOrNull() } ?: post
+                ?.let { s -> runCatching { Graph.api.withArtists(s, listOf(post)).first() }.getOrNull() } ?: post
             try {
                 val name = enqueue(app, typed)
                 Toast.makeText(app, "Downloading $name", Toast.LENGTH_SHORT).show()
@@ -146,7 +146,7 @@ object BulkDownloader {
                 var cursor: String? = null
                 while (seen < MAX_POSTS) {
                     val result = fetchWithRetry(source, Everything.translate(query, source.type), cursor)
-                    val batch = runCatching { Graph.api.withTagTypes(source, result.posts) }.getOrDefault(result.posts)
+                    val batch = runCatching { Graph.api.withArtists(source, result.posts) }.getOrDefault(result.posts)
                     for (post in batch) {
                         if (seen >= MAX_POSTS) break
                         seen++
