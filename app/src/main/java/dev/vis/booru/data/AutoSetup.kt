@@ -1,13 +1,13 @@
 package dev.vis.booru.data
 
 import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.prompt.Generation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flow
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -21,7 +21,7 @@ import kotlinx.serialization.json.contentOrNull
  *  3. Fetch a few real posts and keep only field paths that resolve; fill the rest from the live JSON.
  * Nothing leaves the phone except the requests to the site itself.
  */
-class AutoSetup(private val api: BooruApi) {
+class AutoSetup(private val api: BooruApi, private val context: android.content.Context? = null) {
 
     data class Result(
         val config: CustomApi,
@@ -41,7 +41,8 @@ class AutoSetup(private val api: BooruApi) {
         val (family, betterType) = family(docs)
         var config = family
         var usedAi = false
-        val ai = runCatching { askNano(docs, base) }
+        val gemma = context?.let { GemmaModel.isDownloaded(it) } == true
+        val ai = runCatching { askAi(docs, base, gemma) }
         ai.getOrNull()?.let { config = merge(config, it); usedAi = true }
 
         val source = Source("setup", "setup", ApiType.CUSTOM, base, custom = config)
@@ -49,10 +50,13 @@ class AutoSetup(private val api: BooruApi) {
         val checked = sample.getOrNull()?.let { (path, item) -> fit(config.copy(postsPath = path), item) } ?: config
         val posts = runCatching { api.posts(source.copy(custom = checked), "", limit = 5).size }.getOrNull()
 
-        val how = when {
-            usedAi -> "Filled in by on-device AI (Gemini Nano)"
-            ai.exceptionOrNull() is NanoUnavailable -> "Gemini Nano isn't available on this phone, so this was filled in from the docs' layout"
-            else -> "Filled in from the docs' layout"
+        val how = when (val e = ai.exceptionOrNull()) {
+            null -> if (gemma) "Filled in by on-device AI (${GemmaModel.NAME} on the ${GemmaModel.lastBackend ?: "GPU"})" else "Filled in by on-device AI (Gemini Nano)"
+            is NanoUnavailable -> when (e.status) {
+                Nano.DOWNLOADABLE, Nano.DOWNLOADING -> "Gemini Nano isn't downloaded yet, so this was filled in from the docs' layout"
+                else -> "This phone doesn't support Gemini Nano, so this was filled in from the docs' layout"
+            }
+            else -> "On-device AI couldn't read the docs (${friendlyError(e).trimEnd('.')}), so this was filled in from their layout"
         }
         val check = when {
             posts == null -> ". Couldn't check it against the site: ${(sample.exceptionOrNull()?.let(::friendlyError) ?: "no response").trimEnd('.')}."
@@ -78,20 +82,42 @@ class AutoSetup(private val api: BooruApi) {
         }
     }
 
-    private class NanoUnavailable : Exception()
+    /** Where Gemini Nano stands on this phone. */
+    enum class Nano { AVAILABLE, DOWNLOADABLE, DOWNLOADING, UNAVAILABLE }
 
-    /** Ask Gemini Nano for the settings as JSON. Throws [NanoUnavailable] when the phone can't run it. */
-    private suspend fun askNano(docs: String, base: String): CustomApi {
-        val model = Generation.getClient()
-        when (model.checkStatus()) {
-            FeatureStatus.AVAILABLE -> Unit
-            FeatureStatus.DOWNLOADABLE -> {
-                // Fetch the model for next time; this run carries on without it.
-                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { model.download().collect { } } }
-                throw NanoUnavailable()
-            }
-            else -> throw NanoUnavailable()
+    data class NanoState(val status: Nano, val reason: String? = null)
+
+    private class NanoUnavailable(val status: Nano) : Exception()
+
+    /** Ask Android (AICore) whether Gemini Nano can run here; any failure counts as unavailable, with the reason. */
+    suspend fun nanoState(): NanoState = runCatching {
+        when (Generation.getClient().checkStatus()) {
+            FeatureStatus.AVAILABLE -> NanoState(Nano.AVAILABLE)
+            FeatureStatus.DOWNLOADABLE -> NanoState(Nano.DOWNLOADABLE)
+            FeatureStatus.DOWNLOADING -> NanoState(Nano.DOWNLOADING)
+            else -> NanoState(Nano.UNAVAILABLE)
         }
+    }.getOrElse { NanoState(Nano.UNAVAILABLE, it.message) }
+
+    /** Progress of a Gemini Nano download: bytes so far, then done (or an error). */
+    data class DownloadProgress(val bytes: Long, val done: Boolean = false, val error: String? = null)
+
+    /** Download Gemini Nano through AICore; also follows a download that's already running. */
+    fun downloadNano(): Flow<DownloadProgress> = flow {
+        var bytes = 0L
+        Generation.getClient().download().collect { st ->
+            when (st) {
+                is DownloadStatus.DownloadProgress -> { bytes = st.totalBytesDownloaded; emit(DownloadProgress(bytes)) }
+                is DownloadStatus.DownloadFailed -> emit(DownloadProgress(bytes, done = true, error = st.e.message ?: "Download failed"))
+                DownloadStatus.DownloadCompleted -> emit(DownloadProgress(bytes, done = true))
+                else -> emit(DownloadProgress(bytes))
+            }
+        }
+    }.catch { emit(DownloadProgress(0, done = true, error = it.message ?: "Download failed")) }
+
+    /** Ask Gemini Nano for the settings as JSON. Throws [NanoUnavailable] when it isn't ready on this phone. */
+    /** Ask the on-device AI for the settings: Gemma when it's downloaded, otherwise Gemini Nano. */
+    private suspend fun askAi(docs: String, base: String, gemma: Boolean): CustomApi {
         val prompt = """
             You configure an image board client. From the API documentation below, output ONE JSON object and nothing else, with these keys:
             "postsUrl": URL template to list/search posts, using {base} for $base, {tags} for the search, {page}, {limit}; must return JSON,
@@ -103,13 +129,25 @@ class AutoSetup(private val api: BooruApi) {
             Documentation:
             ${condense(docs)}
         """.trimIndent()
+        val text = if (gemma) GemmaModel.generate(context!!, prompt) else nano(prompt)
+        val json = JSON_OBJECT.find(text)?.value ?: throw ApiException("The AI didn't return settings")
+        return parseAnswer(json, base)
+    }
+
+    /** Gemini Nano's answer; throws [NanoUnavailable] when it isn't ready on this phone. */
+    private suspend fun nano(prompt: String): String {
+        val state = nanoState()
+        if (state.status != Nano.AVAILABLE) throw NanoUnavailable(state.status)
+        val model = Generation.getClient()
         val response = model.generateContent(generateContentRequest(TextPart(prompt)) {
             temperature = 0.1f
             topK = 10
             maxOutputTokens = 512
         })
-        val text = response.candidates.firstOrNull()?.text.orEmpty()
-        val json = JSON_OBJECT.find(text)?.value ?: throw ApiException("The AI didn't return settings")
+        return response.candidates.firstOrNull()?.text.orEmpty()
+    }
+
+    private fun parseAnswer(json: String, base: String): CustomApi {
         val o = AppJson.parseToJsonElement(json) as? JsonObject ?: throw ApiException("The AI didn't return settings")
         val d = CustomApi()
         fun s(k: String, def: String) = (o[k] as? JsonPrimitive)?.contentOrNull ?: def

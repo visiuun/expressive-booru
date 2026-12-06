@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import dev.vis.booru.Graph
 import dev.vis.booru.data.ApiType
+import dev.vis.booru.data.GemmaModel
 import androidx.compose.material.icons.rounded.AutoAwesome
 import dev.vis.booru.data.AutoSetup
 import dev.vis.booru.data.CustomApi
@@ -140,7 +142,48 @@ private fun PasteDocsDialog(apiUrl: String, onDismiss: () -> Unit, onDone: (Auto
     var docs by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val setup = remember { AutoSetup(Graph.api) }
+    val context = LocalContext.current
+    val setup = remember { AutoSetup(Graph.api, context.applicationContext) }
+    val gemmaProgress by GemmaModel.progress.collectAsState()
+    var gemmaReady by remember { mutableStateOf(GemmaModel.isDownloaded(context)) }
+    LaunchedEffect(gemmaProgress) { gemmaReady = GemmaModel.isDownloaded(context) }
+    var getGemma by remember { mutableStateOf(false) }
+    var nano by remember { mutableStateOf<AutoSetup.NanoState?>(null) }
+    var downloaded by remember { mutableStateOf<AutoSetup.DownloadProgress?>(null) }
+    var askDownload by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { nano = setup.nanoState() }
+
+    fun download() {
+        scope.launch {
+            downloaded = AutoSetup.DownloadProgress(0)
+            setup.downloadNano().collect { downloaded = it }
+            nano = setup.nanoState()
+        }
+    }
+
+    fun start() {
+        working = true; error = null
+        scope.launch {
+            runCatching { setup.run(docs, apiUrl) }
+                .onSuccess(onDone)
+                .onFailure { error = friendlyError(it) }
+            working = false
+        }
+    }
+
+    if (getGemma) GetGemmaDialog(onDismiss = { getGemma = false })
+
+    if (askDownload) AlertDialog(
+        onDismissRequest = { askDownload = false },
+        icon = { Icon(Icons.Rounded.AutoAwesome, null) },
+        title = { Text("Download Gemini Nano?") },
+        text = {
+            Text("Android downloads Google's on-device AI once and shares it between apps. It's a large download, so Wi-Fi is best. You can also set up without it: the settings then come from the docs' layout and are checked against the site the same way.")
+        },
+        confirmButton = { TextButton(onClick = { askDownload = false; download() }) { Text("Download") } },
+        dismissButton = { TextButton(onClick = { askDownload = false; start() }) { Text("Set up without it") } },
+    )
+
     AlertDialog(
         onDismissRequest = { if (!working) onDismiss() },
         icon = { Icon(Icons.Rounded.AutoAwesome, null) },
@@ -148,7 +191,7 @@ private fun PasteDocsDialog(apiUrl: String, onDismiss: () -> Unit, onDone: (Auto
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Paste the site's API documentation. On-device AI (Gemini Nano, where your phone has it) reads it, then the settings are checked against a few real posts. Nothing is sent anywhere but the site itself.",
+                    "Paste the site's API documentation. On-device AI (Gemma, or Gemini Nano where your phone has it) reads it, then the settings are checked against a few real posts. Nothing is sent anywhere but the site itself.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
@@ -156,23 +199,114 @@ private fun PasteDocsDialog(apiUrl: String, onDismiss: () -> Unit, onDone: (Auto
                     enabled = !working, minLines = 6, maxLines = 12,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (gemmaReady || gemmaProgress?.running == true || gemmaProgress?.error != null) {
+                    GemmaStatusLine(gemmaReady, gemmaProgress, onRetry = { getGemma = true }, onRemove = { GemmaModel.delete(context); gemmaReady = false })
+                } else {
+                    NanoStatusLine(nano, downloaded, onDownload = { askDownload = true })
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Or download ${GemmaModel.NAME}, Google's open model (${"%.1f".format(GemmaModel.SIZE / 1_073_741_824.0)} GB), which runs on any phone.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { getGemma = true }) { Text("Get Gemma") }
+                    }
+                }
                 if (working) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
-            TextButton(enabled = docs.isNotBlank() && !working, onClick = {
-                working = true; error = null
-                scope.launch {
-                    runCatching { setup.run(docs, apiUrl) }
-                        .onSuccess(onDone)
-                        .onFailure { error = friendlyError(it) }
-                    working = false
-                }
+            val downloading = downloaded?.done == false
+            TextButton(enabled = docs.isNotBlank() && !working && !downloading, onClick = {
+                // Not downloaded yet: ask first, rather than quietly going without it.
+                if (!gemmaReady && nano?.status == AutoSetup.Nano.DOWNLOADABLE) askDownload = true else start()
             }) { Text(if (working) "Setting up…" else "Set up") }
         },
         dismissButton = { TextButton(enabled = !working, onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Gemma's download progress, or that it's ready. */
+@Composable
+private fun GemmaStatusLine(ready: Boolean, p: GemmaModel.Progress?, onRetry: () -> Unit, onRemove: () -> Unit) {
+    val small = MaterialTheme.typography.bodySmall
+    when {
+        ready -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("On-device AI ready: ${GemmaModel.NAME}, on the GPU (or CPU).", style = small, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+            TextButton(onClick = onRemove) { Text("Remove") }
+        }
+        p?.running == true -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                if (p.checking) "Checking the download…" else "Downloading ${GemmaModel.NAME}… ${p.bytes / 1_048_576} of ${GemmaModel.SIZE / 1_048_576} MB. It keeps going if you leave this screen.",
+                style = small, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.LinearProgressIndicator(progress = { p.bytes.toFloat() / GemmaModel.SIZE }, modifier = Modifier.weight(1f))
+                if (!p.checking) TextButton(onClick = { GemmaModel.stop() }) { Text("Stop") }
+            }
+        }
+        p?.error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (p.error.startsWith("Stopped")) "Gemma download: ${p.error}" else "Gemma download failed: ${p.error}", style = small, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+            TextButton(onClick = onRetry) { Text(if (p.bytes > 0) "Resume" else "Try again") }
+        }
+    }
+}
+
+/** Ask before downloading Gemma: it's big. */
+@Composable
+private fun GetGemmaDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.AutoAwesome, null) },
+        title = { Text("Download ${GemmaModel.NAME}?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "${GemmaModel.NAME} is Google's open model. It runs entirely on your phone, on the GPU (or the CPU), so nothing you paste leaves the phone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "It's a ${"%.1f".format(GemmaModel.SIZE / 1_073_741_824.0)} GB download, so Wi-Fi is best, and it needs a phone with about 4 GB of free memory to run. It keeps downloading if you leave this screen, and you can remove it any time.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { openUrl(context, GemmaModel.PAGE_URL) }) { Text("About the model (Apache 2.0)") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { GemmaModel.download(context, Graph.api); onDismiss() }) { Text("Download") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** What the on-device AI can do on this phone, and its download. */
+@Composable
+private fun NanoStatusLine(nano: AutoSetup.NanoState?, downloaded: AutoSetup.DownloadProgress?, onDownload: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val small = MaterialTheme.typography.bodySmall
+    when {
+        nano == null -> Text("Checking for on-device AI…", style = small, color = muted)
+        downloaded != null && !downloaded.done -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Downloading Gemini Nano… ${downloaded.bytes / 1_048_576} MB", style = small, color = muted)
+            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        downloaded?.error != null -> Text("Gemini Nano download failed: ${downloaded.error}", style = small, color = MaterialTheme.colorScheme.error)
+        nano.status == AutoSetup.Nano.AVAILABLE -> Text("On-device AI ready (Gemini Nano).", style = small, color = MaterialTheme.colorScheme.primary)
+        nano.status == AutoSetup.Nano.DOWNLOADING -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Android is downloading Gemini Nano.", style = small, color = muted, modifier = Modifier.weight(1f))
+            TextButton(onClick = onDownload) { Text("Show progress") }
+        }
+        nano.status == AutoSetup.Nano.DOWNLOADABLE -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Gemini Nano can run on this phone but isn't downloaded yet.", style = small, color = muted, modifier = Modifier.weight(1f))
+            TextButton(onClick = onDownload) { Text("Download") }
+        }
+        else -> Text(
+            "Google only lets apps use Gemini Nano on some newer phones (such as the Galaxy S25 and later), and this isn't one of them" +
+                (nano.reason?.let { " ($it)" } ?: "") + ". Setup still works: settings come from the docs' layout and are checked against the site.",
+            style = small, color = muted,
+        )
+    }
 }
 
 /** Every knob of a Custom site: URL templates, where things are in the JSON, and a few starting points. */

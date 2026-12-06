@@ -19,3 +19,7 @@
 -keep class com.google.mlkit.** { *; }
 -keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
 -keepclassmembers class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+
+# LiteRT-LM (on-device Gemma) is driven from native code and serialises with Gson; keep it whole.
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep class com.google.gson.** { *; }

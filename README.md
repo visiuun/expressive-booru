@@ -121,7 +121,7 @@ Danbooru and e621 work the same way: your **username** and the **API key** from 
 
 **Settings → Sites & API keys → Add a site**. Give it a name, pick its software (Gelbooru 0.2, Danbooru, e621, Moebooru, Philomena or Shimmie), enter its address and tap **Test**.
 
-For anything else with a JSON API, pick **Custom**: fill in the URL to search with (placeholders like `{tags}`, `{page}` and `{limit}`) and where each field sits in the response (dot paths like `files.original.url`). The **Start from** buttons fill in a Danbooru-, Gelbooru-, Moebooru- or e621-style layout to adjust. Or tap **Set up from documentation** and paste the site's API docs: on phones with Gemini Nano an on-device AI reads them, and either way the settings are checked against a few real posts from the site.
+For anything else with a JSON API, pick **Custom**: fill in the URL to search with (placeholders like `{tags}`, `{page}` and `{limit}`) and where each field sits in the response (dot paths like `files.original.url`). The **Start from** buttons fill in a Danbooru-, Gelbooru-, Moebooru- or e621-style layout to adjust. Or tap **Set up from documentation** and paste the site's API docs: an on-device AI reads them (Google's open **Gemma 4 E2B**, a one-time 2.4 GB download that runs on the GPU or CPU of any phone, or **Gemini Nano** on phones that offer it to apps), and either way the settings are checked against a few real posts from the site. Nothing you paste leaves the phone.
 
 ## Install
 

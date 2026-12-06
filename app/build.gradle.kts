@@ -22,8 +22,9 @@ android {
         applicationId = "dev.vis.expressivebooru"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.3.6"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 12
+        versionName = "1.4.0"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -44,6 +45,8 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // Phones are arm64; the x86_64 copy of the on-device AI runtime (~25 MB) is only for emulators.
+            ndk { abiFilters += "arm64-v8a" }
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -110,6 +113,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // On-device Gemini Nano for "Set up from documentation"; unused on phones without AICore.
     implementation("com.google.mlkit:genai-prompt:1.0.0-beta5")
+    // Gemma 3 1B on the GPU (CPU fallback) for phones without Gemini Nano; the model is downloaded on demand.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
 
     implementation("androidx.media3:media3-exoplayer:1.7.1")
     implementation("androidx.media3:media3-ui:1.7.1")
@@ -118,4 +123,6 @@ dependencies {
     implementation("me.saket.telephoto:zoomable-image-coil3:0.16.0")
 
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
