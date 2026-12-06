@@ -45,10 +45,17 @@ class AutoSetup(private val api: BooruApi, private val context: android.content.
         val ai = runCatching { askAi(docs, base, gemma) }
         ai.getOrNull()?.let { config = merge(config, it); usedAi = true }
 
-        val source = Source("setup", "setup", ApiType.CUSTOM, base, custom = config)
-        val sample = runCatching { sample(source) }
-        val checked = sample.getOrNull()?.let { (path, item) -> fit(config.copy(postsPath = path), item) } ?: config
-        val posts = runCatching { api.posts(source.copy(custom = checked), "", limit = 5).size }.getOrNull()
+        var (checked, posts, sampleError) = check(base, config)
+        // The AI sometimes gets the basics wrong (page numbering, the list URL). When its settings find
+        // nothing, try the plain template for the software the docs describe and keep whichever works.
+        if ((posts ?: 0) == 0 && usedAi && config != family) {
+            val alt = check(base, family)
+            if ((alt.posts ?: -1) > (posts ?: -1)) {
+                checked = alt.config.copy(postPage = CustomApi.webPage(config.postPage, alt.config.postsUrl))
+                posts = alt.posts; sampleError = alt.error
+            }
+        }
+        if (posts != null && posts > 0) checked = checkAutocomplete(base, checked, family)
 
         val how = when (val e = ai.exceptionOrNull()) {
             null -> if (gemma) "Filled in by on-device AI (${GemmaModel.NAME} on the ${GemmaModel.lastBackend ?: "GPU"})" else "Filled in by on-device AI (Gemini Nano)"
@@ -59,7 +66,7 @@ class AutoSetup(private val api: BooruApi, private val context: android.content.
             else -> "On-device AI couldn't read the docs (${friendlyError(e).trimEnd('.')}), so this was filled in from their layout"
         }
         val check = when {
-            posts == null -> ". Couldn't check it against the site: ${(sample.exceptionOrNull()?.let(::friendlyError) ?: "no response").trimEnd('.')}."
+            posts == null -> ". Couldn't check it against the site: ${(sampleError?.let(::friendlyError) ?: "no response").trimEnd('.')}."
             posts == 0 -> ". The site answered but no posts were found yet; check the post list path and fields."
             else -> ", and checked against the site: got $posts posts."
         }
@@ -177,24 +184,72 @@ class AutoSetup(private val api: BooruApi, private val context: android.content.
         )
     }
 
-    /** The list of posts in a live response: its path and first post. */
-    private suspend fun sample(s: Source): Pair<String, JsonObject> {
+    private data class Checked(val config: CustomApi, val posts: Int?, val error: Throwable?)
+
+    /** Settle [config]'s list path and fields against the live site and count the posts it then shows. */
+    private suspend fun check(base: String, config: CustomApi): Checked {
+        val source = Source("setup", "setup", ApiType.CUSTOM, base, custom = config)
+        val sample = runCatching { sample(source) }
+        val fitted = sample.getOrNull()?.let { (path, items) -> fit(config.copy(postsPath = path), items) } ?: config
+        val posts = runCatching { api.posts(source.copy(custom = fitted), "", limit = 20).size }.getOrNull()
+        val paged = if ((posts ?: 0) > 0) fixFirstPage(source.copy(custom = fitted)) else fitted
+        return Checked(paged, posts, sample.exceptionOrNull())
+    }
+
+    /**
+     * Sites that count pages from 1 often treat page 0 as page 1, so a wrong "first page 0" shows the
+     * first page twice. If the first two pages match, count from 1.
+     */
+    private suspend fun fixFirstPage(s: Source): CustomApi {
         val c = s.custom!!
-        val body = api.get(s, CustomApi.fill(c.postsUrl, s, page = 0, limit = 5)).trim()
+        if (c.firstPage != 0 || "{page}" !in c.postsUrl) return c
+        val ids = runCatching {
+            api.page(s, "", null, 5).posts.map { it.id } to api.page(s, "", "1", 5).posts.map { it.id }
+        }.getOrNull() ?: return c
+        return if (ids.first.isNotEmpty() && ids.first == ids.second) c.copy(firstPage = 1) else c
+    }
+
+    /** Keep the autocomplete URL only if it answers with a list; otherwise the software's usual one, or none. */
+    private suspend fun checkAutocomplete(base: String, c: CustomApi, family: CustomApi): CustomApi {
+        suspend fun works(x: CustomApi) = x.autocompleteUrl.isNotBlank() && runCatching {
+            Custom(api).autocomplete(Source("setup", "setup", ApiType.CUSTOM, base, custom = x), "a").isNotEmpty()
+        }.getOrDefault(false)
+        if (works(c)) return c
+        val usual = c.copy(
+            autocompleteUrl = family.autocompleteUrl, autocompletePath = family.autocompletePath,
+            autocompleteNameField = family.autocompleteNameField, autocompleteCountField = family.autocompleteCountField,
+        )
+        return if (works(usual)) usual else c.copy(autocompleteUrl = "")
+    }
+
+    /** The list of posts in a live response: its path and the posts in it. */
+    private suspend fun sample(s: Source): Pair<String, List<JsonObject>> {
+        val c = s.custom!!
+        val body = api.get(s, CustomApi.fill(c.postsUrl, s, page = 0, limit = 20)).trim()
         notJson(body)?.let { throw ApiException(it) }
         val root = AppJson.parseToJsonElement(body)
         for (path in listOf(c.postsPath) + LIST_PATHS) {
             val list = (Custom.at(root, path) ?: root.takeIf { path.isEmpty() }) as? JsonArray ?: continue
-            val first = list.firstOrNull { it is JsonObject && "id" in (it as JsonObject) } as? JsonObject ?: continue
-            return path to first
+            val items = list.mapNotNull { it as? JsonObject }.filter { "id" in it }
+            if (items.isNotEmpty()) return path to items
         }
         throw ApiException("Couldn't find a list of posts in the site's response")
     }
 
-    /** Keep each field path that resolves on a real post; otherwise take the first common name that does. */
-    private fun fit(c: CustomApi, post: JsonObject): CustomApi {
-        fun ok(path: String) = path.isNotBlank() && Custom.at(post, path).let { it != null && !(it is JsonPrimitive && it.contentOrNull.isNullOrBlank()) }
-        fun pick(current: String, candidates: List<String>) = if (ok(current)) current else candidates.firstOrNull(::ok) ?: ""
+    /**
+     * For each field, the path that resolves on the most of the sampled posts: the current one
+     * first, then common names. Several posts, because sites hide fields on some posts (Danbooru
+     * leaves out file URLs on posts a signed-out visitor can't see), and judging by the first post
+     * alone then blanks the file fields, which hides every post.
+     */
+    internal fun fit(c: CustomApi, posts: List<JsonObject>): CustomApi {
+        fun hits(path: String) = if (path.isBlank()) 0 else posts.count { post ->
+            Custom.at(post, path).let { it != null && !(it is JsonPrimitive && it.contentOrNull.isNullOrBlank()) }
+        }
+        fun pick(current: String, candidates: List<String>): String {
+            val best = (listOf(current) + candidates).filter { it.isNotBlank() }.distinct().maxByOrNull(::hits) ?: return current
+            return if (hits(best) > 0) best else current
+        }
         return c.copy(
             idField = pick(c.idField, listOf("id")),
             fileField = pick(c.fileField, FILE),
