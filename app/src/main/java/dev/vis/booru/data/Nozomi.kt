@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -25,9 +26,9 @@ internal class Nozomi(private val api: BooruApi) {
     private val base = "https://j.${BooruApi.NOZOMI_CDN}"
 
     private val sizeCache = HashMap<String, Long>()
-    // Where each page of a filtered search starts in its driving ID list: query → [page0, page1, …].
-    private val cursors = object : LinkedHashMap<String, MutableList<Int>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableList<Int>>) = size > 32
+    // Whole ID lists of small tags, sorted for binary search: url → ids. Bounded by total ids held.
+    private val lists = object : LinkedHashMap<String, IntArray>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, IntArray>) = values.sumOf { it.size } > MAX_HELD_IDS
     }
     private val suggestCache = HashMap<Char, List<Pair<String, Int>>>()
 
@@ -48,7 +49,7 @@ internal class Nozomi(private val api: BooruApi) {
                 else -> include += low
             }
         }
-        return Query(include, exclude, popular, id)
+        return Query(include.distinct(), exclude.distinct(), popular, id)
     }
 
     private fun tagUrl(tag: String?, popular: Boolean): String = when {
@@ -58,39 +59,97 @@ internal class Nozomi(private val api: BooruApi) {
         else -> "$base/nozomi/${enc(tag)}.nozomi"
     }
 
-    suspend fun posts(source: Source, query: String, page: Int, limit: Int): List<Post> {
+    /**
+     * One page of a search. The cursor is the position in the "driving" ID list (the smallest
+     * included tag, or the popular list) where the next page starts.
+     *
+     * Several tags work like the website: walk the driving list and keep posts that are in every
+     * other included list and in no excluded one. Lists up to [FULL_LIST_BYTES] are downloaded
+     * whole and checked by ID; bigger ones (1girl is 40 MB) are checked against each post's tags.
+     * A page can come back short or even empty while more remain; only a null [PostPage.next] ends it.
+     */
+    suspend fun page(source: Source, query: String, cursor: String?, limit: Int): PostPage {
         val q = parse(query)
-        if (q.id != null) return if (page == 0) listOfNotNull(post(source, q.id.toInt())) else emptyList()
+        var pos = cursor?.toIntOrNull() ?: 0
+        if (q.id != null) return PostPage(if (pos == 0) listOfNotNull(post(source, q.id.toInt())) else emptyList(), null)
         if (q.include.size <= 1 && q.exclude.isEmpty()) {
-            return fetchAll(source, ranged(tagUrl(q.include.firstOrNull(), q.popular), page * limit, limit))
+            val ids = ranged(tagUrl(q.include.firstOrNull(), q.popular), pos, limit)
+            if (ids.isEmpty()) return PostPage(emptyList(), null)
+            return PostPage(fetchAll(source, ids), (pos + ids.size).toString())
         }
-        // Several tags: walk the smallest list (or the popular one) and check the rest against each post's tags.
         val driverTag = if (q.popular) q.include.firstOrNull() else q.include.minByOrNull { size(tagUrl(it, false)) }
         val driver = tagUrl(driverTag, q.popular)
         val others = q.include - listOfNotNull(driverTag).toSet()
-        val key = "${q.popular}|${q.include.sorted()}|${q.exclude.sorted()}"
-        val starts = synchronized(cursors) { cursors.getOrPut(key) { mutableListOf(0) } }
-        var pos = starts.getOrNull(page) ?: return emptyList()
+        // Small lists are checked by ID; the rest need the post's own tags.
+        val mustHave = mutableListOf<IntArray>(); val mustHaveTags = mutableListOf<String>()
+        val mustNot = mutableListOf<IntArray>(); val mustNotTags = mutableListOf<String>()
+        for (t in others) wholeList(tagUrl(t, false))?.let { mustHave += it } ?: run { mustHaveTags += t }
+        for (t in q.exclude) wholeList(tagUrl(t, false))?.let { mustNot += it } ?: run { mustNotTags += t }
+        fun idOk(id: Int) = mustHave.all { it.binarySearch(id) >= 0 } && mustNot.none { it.binarySearch(id) >= 0 }
+
         val out = mutableListOf<Post>()
         var scanned = 0
-        while (out.size < limit && scanned < MAX_SCAN) {
-            val batch = ranged(driver, pos, SCAN_BATCH)
-            if (batch.isEmpty()) break
-            val posts = fetchAll(source, batch).associateBy { it.id.toInt() }
-            for (id in batch) {
-                pos++; scanned++
-                val p = posts[id] ?: continue
-                val tags = p.tags.toHashSet()
-                if (others.all { it in tags } && q.exclude.none { it in tags }) out += p
-                if (out.size == limit) break
+        var fetched = 0
+        while (out.size < limit && scanned < MAX_SCAN_IDS && fetched < MAX_FETCH) {
+            val chunk = ranged(driver, pos, SCAN_CHUNK)
+            if (chunk.isEmpty()) return PostPage(out, null)
+            scanned += chunk.size
+            val candidates = chunk.withIndex().filter { idOk(it.value) }
+            var stoppedAt = -1
+            for (group in candidates.chunked(FETCH_GROUP)) {
+                val byId = fetchAll(source, group.map { it.value }).associateBy { it.id.toInt() }
+                fetched += group.size
+                for ((i, id) in group) {
+                    val p = byId[id] ?: continue
+                    val tags = p.tags.mapTo(HashSet()) { it.lowercase() }
+                    if (mustHaveTags.all { it in tags } && mustNotTags.none { it in tags }) out += p
+                    if (out.size == limit) { stoppedAt = i; break }
+                }
+                if (stoppedAt >= 0 || fetched >= MAX_FETCH) {
+                    if (stoppedAt < 0) stoppedAt = group.last().index
+                    break
+                }
             }
+            if (stoppedAt >= 0) { pos += stoppedAt + 1; break }
+            pos += chunk.size
+            if (chunk.size < SCAN_CHUNK) return PostPage(out, null)
         }
-        synchronized(cursors) { if (starts.size == page + 1) starts += pos }
-        return out
+        return PostPage(out, pos.toString())
     }
 
+    /** A whole ID list, sorted, if it is small enough to hold; null for big ones. Missing tags are empty. */
+    private suspend fun wholeList(url: String): IntArray? {
+        synchronized(lists) { lists[url] }?.let { return it }
+        val bytes = size(url)
+        if (bytes > FULL_LIST_BYTES) return null
+        val ids = if (bytes == 0L) IntArray(0) else withContext(Dispatchers.IO) {
+            api.client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                when {
+                    r.code == 404 -> IntArray(0)
+                    !r.isSuccessful -> throw IOException("Nozomi returned HTTP ${r.code}")
+                    else -> decode(r.body!!.bytes())
+                }
+            }
+        }
+        ids.sort()
+        synchronized(lists) { lists[url] = ids }
+        return ids
+    }
+
+    /** Posts in [ids] order. A failed fetch is retried; posts that are gone (404) are skipped. */
     private suspend fun fetchAll(source: Source, ids: List<Int>): List<Post> = coroutineScope {
-        ids.map { id -> async { runCatching { post(source, id) }.getOrNull() } }.awaitAll().filterNotNull()
+        ids.map { id ->
+            async {
+                var result: Post? = null
+                for (attempt in 0 until 3) {
+                    val r = runCatching { post(source, id) }
+                    if (r.isSuccess) { result = r.getOrNull(); break }
+                    if ((r.exceptionOrNull() as? ApiException)?.message?.contains("HTTP 404") == true) break
+                    delay(400L * (attempt + 1))
+                }
+                result
+            }
+        }.awaitAll().filterNotNull()
     }
 
     /** Byte size of an ID list (4 bytes per post), from a HEAD request. */
@@ -184,8 +243,13 @@ internal class Nozomi(private val api: BooruApi) {
     }.getOrNull()
 
     companion object {
-        private const val SCAN_BATCH = 60
-        private const val MAX_SCAN = 600
+        // Driver IDs read per Range request, and the per-page caps on IDs scanned and posts fetched.
+        private const val SCAN_CHUNK = 2_000
+        private const val MAX_SCAN_IDS = 200_000
+        private const val MAX_FETCH = 240
+        private const val FETCH_GROUP = 60
+        private const val FULL_LIST_BYTES = 8L * 1024 * 1024
+        private const val MAX_HELD_IDS = 6_000_000
         private val POPULAR_TOKENS = setOf("order:popular", "sort:popular", "order:score", "sort:score", "sort:score:desc")
 
         /** "…abc12" → "2/c1/…abc12", the CDN's directory layout. */

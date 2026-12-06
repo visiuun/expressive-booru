@@ -134,10 +134,10 @@ object BulkDownloader {
             var seen = 0
             try {
                 var page = 0
+                var cursor: String? = null
                 while (seen < MAX_POSTS) {
-                    val batch = fetchWithRetry(source, query, page)
-                        .let { b -> runCatching { Graph.api.withTagTypes(source, b) }.getOrDefault(b) }
-                    if (batch.isEmpty()) break
+                    val result = fetchWithRetry(source, Everything.translate(query, source.type), cursor)
+                    val batch = runCatching { Graph.api.withTagTypes(source, result.posts) }.getOrDefault(result.posts)
                     for (post in batch) {
                         if (seen >= MAX_POSTS) break
                         seen++
@@ -155,6 +155,7 @@ object BulkDownloader {
                     page++
                     p = p.copy(pages = page)
                     _state.value = p
+                    cursor = result.next ?: break
                     delay(350) // stay polite to the site's API
                 }
                 p = p.copy(done = true)
@@ -175,10 +176,10 @@ object BulkDownloader {
         }
     }
 
-    private suspend fun fetchWithRetry(source: Source, query: String, page: Int): List<Post> {
+    private suspend fun fetchWithRetry(source: Source, query: String, cursor: String?): PostPage {
         repeat(2) { attempt ->
             try {
-                return Graph.api.posts(source, query, page, limit = 100)
+                return Graph.api.page(source, query, cursor, limit = 100)
             } catch (e: ApiException) {
                 if (e.needsAuth || attempt == 1) throw e
                 delay(3000)
@@ -187,7 +188,7 @@ object BulkDownloader {
                 delay(3000)
             }
         }
-        return emptyList()
+        error("unreachable")
     }
 
     fun cancel() {

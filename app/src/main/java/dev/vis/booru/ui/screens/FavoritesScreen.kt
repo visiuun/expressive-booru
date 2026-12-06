@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import dev.vis.booru.Graph
 import dev.vis.booru.data.AppSettings
+import dev.vis.booru.data.Everything
 import dev.vis.booru.data.Favorite
 import dev.vis.booru.data.Post
 import dev.vis.booru.ui.Routes
@@ -144,7 +145,7 @@ fun FavoritesScreen(nav: NavHostController, settings: AppSettings) {
             post = p,
             searchQuery = null,
             onDismiss = { infoFor = null },
-            onSearch = { q -> infoFor = null; nav.navigate(Routes.results(p.sourceId, q)) },
+            onSearch = { q -> infoFor = null; nav.navigate(Routes.results(Everything.ID, q)) },
         )
     }
 }

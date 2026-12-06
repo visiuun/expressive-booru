@@ -35,7 +35,7 @@ class LiveSitesTest {
             val line = runCatching {
                 // Konachan's newest uploads are untagged ("tagme"), so look at well-tagged ones there.
                 val query = if (site.id == "konachan") "order:score" else ""
-                val posts = api.withTagTypes(site, api.posts(site, query, 0, limit = 12))
+                val posts = api.withTagTypes(site, api.posts(site, query, limit = 12))
                 val withArtist = posts.filter { it.artists.isNotEmpty() }
                 val sample = withArtist.firstOrNull() ?: posts.firstOrNull()
                 val name = sample?.let { Downloader.fileName(it, site, it.fileUrl ?: it.sampleUrl ?: "") }
@@ -53,9 +53,9 @@ class LiveSitesTest {
     fun nozomiSearchAndSuggestions() = runBlocking {
         assumeTrue(System.getenv("LIVE_SITES") == "1")
         val nozomi = Presets.all.first { it.id == "nozomi" }
-        val single = api.posts(nozomi, "hatsune_miku", 0, limit = 5)
-        val multi = api.posts(nozomi, "hatsune_miku 1girl -monochrome", 0, limit = 5)
-        val popular = api.posts(nozomi, "order:popular", 0, limit = 3)
+        val single = api.posts(nozomi, "hatsune_miku", limit = 5)
+        val multi = api.posts(nozomi, "hatsune_miku 1girl -monochrome", limit = 5)
+        val popular = api.posts(nozomi, "order:popular", limit = 3)
         val suggest = api.autocomplete(nozomi, "hatsu")
         println("nozomi single=${single.size} multi=${multi.size} popular=${popular.size} suggest=${suggest.take(3).map { it.name }}")
         println("nozomi sample: ${single.firstOrNull()?.let { "${it.fileUrl} tags=${it.tags.size} artists=${it.artists}" }}")

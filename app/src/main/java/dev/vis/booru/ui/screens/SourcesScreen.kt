@@ -245,7 +245,7 @@ fun SourceEditScreen(nav: NavHostController, id: String) {
                         val s = normalize(build() ?: return@OutlinedButton)
                         testing = true; testResult = null
                         scope.launch {
-                            testResult = runCatching { Graph.api.posts(s, "", 0, limit = 5) }.fold(
+                            testResult = runCatching { Graph.api.posts(s, "", limit = 5) }.fold(
                                 { "Works: got ${it.size} posts." },
                                 { "Failed: ${friendlyError(it)}" },
                             )

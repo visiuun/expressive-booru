@@ -2,6 +2,7 @@ package dev.vis.booru.data
 
 import dev.vis.booru.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -43,23 +44,95 @@ class BooruApi(cacheDir: File) {
         }
         .build()
 
-    suspend fun posts(source: Source, tags: String, page: Int, limit: Int = PAGE_SIZE): List<Post> {
-        val q = enc(tags.trim())
+    /** The first page of a query; for previews and connection tests. Feeds page with [page]. */
+    suspend fun posts(source: Source, tags: String, limit: Int = PAGE_SIZE): List<Post> = page(source, tags, null, limit).posts
+
+    /**
+     * One page of a query, starting at [cursor] (null for the first page). Keep calling with
+     * [PostPage.next] until it is null to walk every result the site has for the query.
+     *
+     * Newest-first queries page by post ID ("everything older than the last post seen") instead of by
+     * page number: Danbooru refuses pages past 1000, e621 past 750 and Gelbooru past an offset of
+     * 20 000, and page numbers drift (skipping or repeating posts) when uploads land mid-scroll.
+     * Sorted queries can't be keyed by ID, so they use page numbers, just like the website.
+     */
+    suspend fun page(source: Source, tags: String, cursor: String?, limit: Int = PAGE_SIZE): PostPage {
+        if (source.type == ApiType.NOZOMI) return nozomi.page(source, tags, cursor, limit)
+        val trimmed = tags.trim()
+        val byId = pagesById(source.type, trimmed)
+        val before = cursor?.takeIf { it.startsWith(BEFORE) }?.removePrefix(BEFORE)?.toLongOrNull()
+        val pageNo = cursor?.takeIf { it.startsWith(PAGE) }?.removePrefix(PAGE)?.toIntOrNull() ?: 0
+        val gelTags = if (source.type == ApiType.GELBOORU && before != null) "$trimmed id:<$before".trim() else trimmed
+        val q = enc(gelTags)
+        val danPage = if (before != null) "b$before" else "${pageNo + 1}"
         val url = when (source.type) {
-            ApiType.GELBOORU -> "${source.apiUrl}/index.php?page=dapi&s=post&q=index&json=1&limit=$limit&pid=$page&tags=$q&fields=tag_info" + gelAuth(source)
-            ApiType.DANBOORU -> "${source.apiUrl}/posts.json?limit=$limit&page=${page + 1}&tags=$q" + danAuth(source)
-            ApiType.E621 -> "${source.apiUrl}/posts.json?limit=$limit&page=${page + 1}&tags=$q"
-            ApiType.MOEBOORU -> "${source.apiUrl}/post.json?api_version=2&include_tags=1&limit=$limit&page=${page + 1}&tags=$q" + moeAuth(source)
-            ApiType.NOZOMI -> return nozomi.posts(source, tags, page, limit)
+            ApiType.GELBOORU -> "${source.apiUrl}/index.php?page=dapi&s=post&q=index&json=1&limit=$limit&pid=${if (before != null) 0 else pageNo}&tags=$q&fields=tag_info" + gelAuth(source)
+            ApiType.DANBOORU -> "${source.apiUrl}/posts.json?limit=$limit&page=$danPage&tags=$q" + danAuth(source)
+            ApiType.E621 -> "${source.apiUrl}/posts.json?limit=$limit&page=$danPage&tags=$q"
+            ApiType.MOEBOORU -> "${source.apiUrl}/post.json?api_version=2&include_tags=1&limit=$limit&page=${pageNo + 1}&tags=$q" + moeAuth(source)
+            ApiType.NOZOMI -> error("unreachable")
         }
-        val body = get(source, url)
-        return when (source.type) {
-            ApiType.GELBOORU -> parseGelbooru(source, body)
-            ApiType.DANBOORU -> parseDanbooru(source, body)
-            ApiType.E621 -> parseE621(source, body)
-            ApiType.MOEBOORU -> parseMoebooru(source, body)
-            ApiType.NOZOMI -> emptyList()
+        val body = try {
+            get(source, url)
+        } catch (e: ApiException) {
+            // Sorted queries hit the same page cap on the website; that's the end of what the site will list.
+            if (!e.needsAuth && PAGE_CAP.containsMatchIn(e.message.orEmpty())) return PostPage(emptyList(), null)
+            throw e
         }
+        val raw = items(source, body)
+        val moeTypes = if (source.type == ApiType.MOEBOORU) moeTypes(body) else emptyMap()
+        val posts = raw.mapNotNull { o ->
+            when (source.type) {
+                ApiType.GELBOORU -> parseGelbooru(source, o)
+                ApiType.DANBOORU -> parseDanbooru(source, o)
+                ApiType.E621 -> parseE621(source, o)
+                ApiType.MOEBOORU -> parseMoebooru(source, o, moeTypes)
+                ApiType.NOZOMI -> null
+            }
+        }
+        // Only an empty page ends a query. A short page doesn't: sites quietly drop hidden or
+        // deleted posts from a page, and posts we can't show (no file URL) are still progress.
+        if (raw.isEmpty()) return PostPage(posts, null)
+        val oldest = raw.mapNotNull { it.long("id") }.minOrNull()
+        val next = if (byId && oldest != null) "$BEFORE$oldest" else "$PAGE${pageNo + 1}"
+        return PostPage(posts, next)
+    }
+
+    /** Whether a query is newest-first, so it can be paged by post ID. */
+    private fun pagesById(type: ApiType, tags: String): Boolean {
+        val tokens = tags.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.trimStart('-', '~') }
+        return when (type) {
+            // Moebooru has no page cap and a low tag limit an extra id: tag could break.
+            ApiType.MOEBOORU, ApiType.NOZOMI -> false
+            // Order changers: order:/sort:, Danbooru ordfav:/ordpool:/random:, e621 randseed:.
+            else -> tokens.none { t -> ORDER_PREFIXES.any { t.startsWith(it) } } &&
+                // Gelbooru pages with an extra id:< tag, which would clash with the user's own id: range.
+                (type != ApiType.GELBOORU || tokens.none { it.startsWith("id:") })
+        }
+    }
+
+    /** The post objects of a response, before mapping (so skipped posts still count as progress). */
+    private fun items(source: Source, body: String): List<JsonObject> {
+        val root = parseRoot(body)
+        val arr: JsonArray = when (source.type) {
+            ApiType.GELBOORU -> when (root) {
+                is JsonArray -> root
+                is JsonObject -> when (val p = root["post"]) {
+                    is JsonArray -> p
+                    is JsonObject -> JsonArray(listOf(p))
+                    else -> JsonArray(emptyList())
+                }
+                else -> JsonArray(emptyList())
+            }
+            ApiType.E621 -> when (root) {
+                is JsonArray -> root
+                is JsonObject -> root["posts"] as? JsonArray ?: JsonArray(emptyList())
+                else -> JsonArray(emptyList())
+            }
+            // Moebooru API v2 wraps posts as {"posts": [...], "tags": {...}}; v1 is a bare array.
+            else -> (root as? JsonArray) ?: ((root as? JsonObject)?.get("posts") as? JsonArray) ?: JsonArray(emptyList())
+        }
+        return arr.mapNotNull { it as? JsonObject }
     }
 
     private val nozomi = Nozomi(this)
@@ -105,18 +178,37 @@ class BooruApi(cacheDir: File) {
             b.header("User-Agent", "ExpressiveBooru/${BuildConfig.VERSION_NAME} (by $who on e621)")
             if (source.hasAuth) b.header("Authorization", Credentials.basic(source.user, source.apiKey))
         }
-        client.newCall(b.build()).execute().use { r ->
-            val body = r.body?.string().orEmpty()
-            when {
-                r.code == 401 || r.code == 403 -> throw ApiException(
-                    errorMessage(body) ?: if (source.hasAuth) "${source.name} rejected your API key (HTTP ${r.code})." else "${source.name} needs an API key (HTTP ${r.code}).",
-                    needsAuth = true,
-                )
-                r.code == 429 -> throw ApiException("${source.name} is rate limiting requests. Wait a moment and try again.")
-                !r.isSuccessful -> throw ApiException(errorMessage(body) ?: "${source.name} returned HTTP ${r.code}.")
+        val req = b.build()
+        var attempt = 0
+        while (true) {
+            val r = client.newCall(req).execute()
+            val code = r.code
+            // Throttling looks like 429 / 5xx, and on Safebooru-style sites like an HTML "404 Not Found"
+            // from the API after a burst of requests. Back off and retry rather than lose the page.
+            val throttled = code == 429 || code in 500..599 || (code == 404 && url.contains("page=dapi"))
+            if (throttled && attempt < RETRIES) {
+                r.close()
+                delay(RETRY_BASE_MS shl attempt)
+                attempt++
+                continue
             }
-            body
+            return@withContext r.use { checked(source, it) }
         }
+        @Suppress("UNREACHABLE_CODE")
+        error("unreachable")
+    }
+
+    private fun checked(source: Source, r: okhttp3.Response): String {
+        val body = r.body?.string().orEmpty()
+        when {
+            r.code == 401 || r.code == 403 -> throw ApiException(
+                errorMessage(body) ?: if (source.hasAuth) "${source.name} rejected your API key (HTTP ${r.code})." else "${source.name} needs an API key (HTTP ${r.code}).",
+                needsAuth = true,
+            )
+            r.code == 429 -> throw ApiException("${source.name} is rate limiting requests. Wait a moment and try again.")
+            !r.isSuccessful -> throw ApiException(errorMessage(body) ?: "${source.name} returned HTTP ${r.code}.")
+        }
+        return body
     }
 
     /** Pull a human message out of the many error shapes boorus return. */
@@ -152,18 +244,9 @@ class BooruApi(cacheDir: File) {
         return e
     }
 
-    private fun parseGelbooru(src: Source, body: String): List<Post> {
-        val arr = when (val root = parseRoot(body)) {
-            is JsonArray -> root
-            is JsonObject -> when (val p = root["post"]) {
-                is JsonArray -> p
-                is JsonObject -> JsonArray(listOf(p))
-                else -> JsonArray(emptyList())
-            }
-            else -> JsonArray(emptyList())
-        }
-        return arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
-            val id = o.long("id") ?: return@mapNotNull null
+    private fun parseGelbooru(src: Source, o: JsonObject): Post? {
+        return run {
+            val id = o.long("id") ?: return null
             val dir = o.str("directory")
             val image = o.str("image")
             val stem = image?.substringBeforeLast('.')
@@ -172,7 +255,7 @@ class BooruApi(cacheDir: File) {
             val hasSample = o.bool("sample")
             val sample = absolute(src, o.str("sample_url"))?.takeIf { hasSample != false } ?: (if (hasSample == true) built("samples/$dir/sample_$stem.jpg") else null)
             val preview = absolute(src, o.str("preview_url")) ?: built("thumbnails/$dir/thumbnail_$stem.jpg")
-            if (file == null && preview == null) return@mapNotNull null
+            if (file == null && preview == null) return null
             val tags = splitTags(o.str("tags"))
             val groups = gelTagInfo(o["tag_info"])?.let { groupTags(tags, it) }
             Post(
@@ -344,15 +427,14 @@ class BooruApi(cacheDir: File) {
     private fun parseGelDate(s: String): Long? =
         runCatching { SimpleDateFormat("EEE MMM dd HH:mm:ss Z yyyy", Locale.US).parse(s)!!.time / 1000 }.getOrNull()
 
-    private fun parseDanbooru(src: Source, body: String): List<Post> {
-        val arr = parseRoot(body) as? JsonArray ?: return emptyList()
-        return arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
-            val id = o.long("id") ?: return@mapNotNull null
+    private fun parseDanbooru(src: Source, o: JsonObject): Post? {
+        return run {
+            val id = o.long("id") ?: return null
             val variants = (o.obj("media_asset")?.get("variants") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
             fun variant(type: String) = variants.firstOrNull { it.str("type") == type }?.str("url")
             val file = o.str("file_url")
             val preview = variant("360x360") ?: o.str("preview_file_url") ?: variant("180x180")
-            if (file == null && preview == null) return@mapNotNull null
+            if (file == null && preview == null) return null
             val groups = linkedMapOf(
                 TagCategory.ARTIST to splitTags(o.str("tag_string_artist")),
                 TagCategory.COPYRIGHT to splitTags(o.str("tag_string_copyright")),
@@ -382,14 +464,9 @@ class BooruApi(cacheDir: File) {
         4 -> TagCategory.CHARACTER; 5 -> TagCategory.META; null -> null; else -> TagCategory.OTHER
     }
 
-    private fun parseE621(src: Source, body: String): List<Post> {
-        val arr = when (val root = parseRoot(body)) {
-            is JsonArray -> root
-            is JsonObject -> root["posts"] as? JsonArray ?: JsonArray(emptyList())
-            else -> JsonArray(emptyList())
-        }
-        return arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
-            val id = o.long("id") ?: return@mapNotNull null
+    private fun parseE621(src: Source, o: JsonObject): Post? {
+        return run {
+            val id = o.long("id") ?: return null
             val files = o.obj("files")
             val file: String?; val preview: String?; val sample: String?; var video: String? = null
             val width: Int; val height: Int; val ext: String?; val md5: String?; val size: Long?
@@ -416,7 +493,7 @@ class BooruApi(cacheDir: File) {
                 }
             }
             // e621 hides file URLs on some posts when logged out; nothing to show then.
-            if (file == null && preview == null) return@mapNotNull null
+            if (file == null && preview == null) return null
 
             val tagsEl = o["tags"]
             val groups: Map<TagCategory, List<String>>?
@@ -463,17 +540,17 @@ class BooruApi(cacheDir: File) {
         5 -> TagCategory.SPECIES; 7 -> TagCategory.META; null -> null; else -> TagCategory.OTHER
     }
 
-    private fun parseMoebooru(src: Source, body: String): List<Post> {
-        // API v2 wraps posts as {"posts": [...], "tags": {"name": "artist", ...}}; v1 is a bare array.
-        val root = parseRoot(body)
-        val arr = (root as? JsonArray) ?: ((root as? JsonObject)?.get("posts") as? JsonArray) ?: return emptyList()
-        val types: Map<String, TagCategory> = ((root as? JsonObject)?.get("tags") as? JsonObject)
+    /** Moebooru API v2 sends each tag's type next to the posts: {"tags": {"name": "artist", ...}}. */
+    private fun moeTypes(body: String): Map<String, TagCategory> =
+        ((runCatching { AppJson.parseToJsonElement(body.trim()) }.getOrNull() as? JsonObject)?.get("tags") as? JsonObject)
             ?.mapValues { (_, v) -> moeTypeName((v as? JsonPrimitive)?.contentOrNull) }.orEmpty()
-        return arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
-            val id = o.long("id") ?: return@mapNotNull null
+
+    private fun parseMoebooru(src: Source, o: JsonObject, types: Map<String, TagCategory>): Post? {
+        return run {
+            val id = o.long("id") ?: return null
             val file = absolute(src, o.str("file_url"))
             val preview = absolute(src, o.str("preview_url"))
-            if (file == null && preview == null) return@mapNotNull null
+            if (file == null && preview == null) return null
             Post(
                 sourceId = src.id, id = id,
                 previewUrl = preview,
@@ -515,6 +592,13 @@ class BooruApi(cacheDir: File) {
 
     companion object {
         const val PAGE_SIZE = 40
+        private const val RETRIES = 4
+        private const val RETRY_BASE_MS = 1_000L
+        private const val BEFORE = "before:"
+        private const val PAGE = "page:"
+        private val ORDER_PREFIXES = listOf("order:", "sort:", "ordfav:", "ordpool:", "random:", "randseed:")
+        // Danbooru "You cannot go beyond page 1000", e621 "…beyond page 750", Gelbooru "Too deep! Pull it back some."
+        private val PAGE_CAP = Regex("beyond page|too deep", RegexOption.IGNORE_CASE)
         const val NOZOMI_CDN = "gold-usergeneratedcontent.net"
         private val MD5 = Regex("[0-9a-fA-F]{32}")
         private val XML_REASON = Regex("reason=\"([^\"]*)\"")
@@ -524,6 +608,9 @@ class BooruApi(cacheDir: File) {
         fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
     }
 }
+
+/** One page of results and the cursor for the next one (null once the query has no more posts). */
+data class PostPage(val posts: List<Post>, val next: String?)
 
 // JSON field accessors tolerant of the type drift between boorus ("1" vs 1 vs true, null vs missing).
 internal fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.takeIf { it.isNotBlank() }

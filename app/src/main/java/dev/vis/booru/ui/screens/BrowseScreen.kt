@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -110,15 +111,19 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
     }
     val feed = remember(source, query) { FeedRegistry.get(source.id, query) }
     LaunchedEffect(feed) {
-        if (feed.posts.isEmpty() && !feed.loading && feed.error == null && !feed.endReached) feed.loadMore()
-    }
-    LaunchedEffect(feed) {
         if (!root && settings.saveHistory) Graph.searches.record(source.id, query)
     }
     val favKeys by Graph.favorites.keys.collectAsState()
     val savedList by Graph.searches.saved.items.collectAsState()
     val saved = savedList.any { it.sourceId == source.id && it.query == query.trim() }
     val visible = remember(feed.posts, settings) { feed.posts.filter(settings::allows) }
+    // With nothing on screen the grid can't ask for more, so keep paging here until something shows
+    // (your filters may hide whole pages) — up to a limit, so a filter that hides everything stops.
+    var autoLoads by remember(feed, feed.refreshing) { mutableIntStateOf(0) }
+    val searching = !feed.endReached && autoLoads < AUTO_LOAD_LIMIT
+    LaunchedEffect(feed, visible.isEmpty(), feed.loading, feed.error) {
+        if (visible.isEmpty() && !feed.loading && feed.error == null && searching) { autoLoads++; feed.loadMore() }
+    }
     var picker by remember { mutableStateOf(false) }
     var confirmBulk by remember { mutableStateOf(false) }
     val bulk by BulkDownloader.state.collectAsState()
@@ -176,7 +181,7 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
                         onSwitch = { picker = true },
                     )
                     visible.isEmpty() && err != null -> ErrorView(friendlyError(err), onRetry = { feed.retry() })
-                    visible.isEmpty() && (feed.loading || !feed.endReached) -> LoadingView()
+                    visible.isEmpty() && (feed.loading || searching) -> LoadingView()
                     visible.isEmpty() -> EmptyView(
                         if (feed.posts.isNotEmpty()) "Everything here is hidden by your rating filter or blacklist."
                         else if (query.isBlank()) "Nothing here yet." else "No posts match “$query”.",
@@ -227,7 +232,8 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
             post = p,
             searchQuery = query.takeIf { !root },
             onDismiss = { infoFor = null },
-            onSearch = { q -> infoFor = null; nav.navigate(Routes.results(p.sourceId, q)) },
+            onSearch = { q -> infoFor = null; nav.navigate(Routes.results(Everything.ID, q)) },
+            onRefine = { q -> infoFor = null; nav.navigate(Routes.results(source.id, q)) },
         )
     }
 
@@ -384,3 +390,5 @@ private fun BulkProgressPill(b: BulkDownloader.Progress, siteName: String, modif
         }
     }
 }
+
+private const val AUTO_LOAD_LIMIT = 20

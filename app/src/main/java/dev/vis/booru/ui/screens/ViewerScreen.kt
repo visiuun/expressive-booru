@@ -117,6 +117,7 @@ import coil3.request.ImageRequest
 import dev.vis.booru.Graph
 import dev.vis.booru.R
 import dev.vis.booru.data.AppSettings
+import dev.vis.booru.data.Everything
 import dev.vis.booru.data.Downloader
 import dev.vis.booru.data.FeedRegistry
 import dev.vis.booru.data.Post
@@ -168,8 +169,9 @@ fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String,
     }
     val list: List<Post> = if (feed != null) remember(feed.posts, settings) { feed.posts.filter(settings::allows) } else favSnapshot
 
-    LaunchedEffect(feed) {
-        if (feed != null && feed.posts.isEmpty() && !feed.loading && !feed.endReached) feed.loadMore()
+    var autoLoads by remember(feed, feed?.refreshing) { mutableIntStateOf(0) }
+    LaunchedEffect(feed, list.isEmpty(), feed?.loading, feed?.error) {
+        if (feed != null && list.isEmpty() && !feed.loading && feed.error == null && !feed.endReached && autoLoads < 20) { autoLoads++; feed.loadMore() }
     }
 
     var chrome by remember { mutableStateOf(true) }
@@ -180,7 +182,7 @@ fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String,
             val err = feed?.error
             when {
                 err != null -> ErrorView(dev.vis.booru.data.friendlyError(err), onRetry = { feed.retry() })
-                feed != null && (feed.loading || !feed.endReached) -> LoadingView()
+                feed != null && (feed.loading || (!feed.endReached && autoLoads < 20)) -> LoadingView()
                 else -> ErrorView("This post isn't available any more.", title = "Not found")
             }
             FilledIconButton(
@@ -283,7 +285,11 @@ fun ViewerScreen(nav: NavHostController, settings: AppSettings, feedKey: String,
                 onDismiss = { info = false },
                 onSearch = { q ->
                     info = false
-                    nav.navigate(Routes.results(current.sourceId, q))
+                    nav.navigate(Routes.results(Everything.ID, q))
+                },
+                onRefine = { q ->
+                    info = false
+                    nav.navigate(Routes.results(feed?.sourceId ?: Everything.ID, q))
                 },
             )
         }
@@ -563,7 +569,11 @@ private fun ImmersiveMode(hidden: Boolean) {
 
 /** A post's stats, source and grouped tags; tap a tag to search it. Shared by the viewer and the grids' radial menu. */
 @Composable
-fun PostInfoSheet(post: Post, searchQuery: String?, onDismiss: () -> Unit, onSearch: (String) -> Unit) {
+/**
+ * [onSearch] opens a tag on its own (searched across every site); [onRefine] adds a tag to, or
+ * excludes it from, [searchQuery] and stays on the site that search came from.
+ */
+fun PostInfoSheet(post: Post, searchQuery: String?, onDismiss: () -> Unit, onSearch: (String) -> Unit, onRefine: (String) -> Unit = onSearch) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dark = isDarkScheme()
@@ -623,8 +633,8 @@ fun PostInfoSheet(post: Post, searchQuery: String?, onDismiss: () -> Unit, onSea
                         TagChip(
                             tag = tag, color = tagColor(cat, dark),
                             onClick = { onSearch(tag) },
-                            onAddToSearch = searchQuery?.let { q -> { onSearch(withToken(q, tag)) } },
-                            onExclude = searchQuery?.let { q -> { onSearch(withToken(q, "-$tag")) } },
+                            onAddToSearch = searchQuery?.let { q -> { onRefine(withToken(q, tag)) } },
+                            onExclude = searchQuery?.let { q -> { onRefine(withToken(q, "-$tag")) } },
                             onBlacklist = { scope.launch { Graph.settings.addToBlacklist(tag); toast(context, "Blacklisted $tag") } },
                             onCopy = { copyText(context, tag) },
                         )
