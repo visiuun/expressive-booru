@@ -23,3 +23,9 @@
 # LiteRT-LM (on-device Gemma) is driven from native code and serialises with Gson; keep it whole.
 -keep class com.google.ai.edge.litertlm.** { *; }
 -keep class com.google.gson.** { *; }
+
+# LiteRT brings in Play's AI delivery, which starts WorkManager at launch. WorkManager's Room
+# database is created by reflection from its generated *_Impl class: keep those.
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class androidx.work.impl.** { *; }

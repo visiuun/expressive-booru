@@ -23,8 +23,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 12
-        versionName = "1.4.0"
+        versionCode = 13
+        versionName = "1.4.1"
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -46,7 +46,8 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             // Phones are arm64; the x86_64 copy of the on-device AI runtime (~25 MB) is only for emulators.
-            ndk { abiFilters += "arm64-v8a" }
+            // `-PemulatorRelease` builds the real release (R8 and all) for an x86_64 emulator, to test it there.
+            ndk { abiFilters += if (project.hasProperty("emulatorRelease")) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
         }
         debug {
             applicationIdSuffix = ".debug"
