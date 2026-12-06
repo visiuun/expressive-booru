@@ -61,7 +61,7 @@ object Downloader {
         source?.let { req.addRequestHeader("Referer", it.web + "/") }
         val id = dm.enqueue(req)
         val artists = post.artists.ifEmpty { listOfNotNull(artistHint) }
-        SavedDownloads.remember(app, id, PendingDownload(name, post.tags, artists, source?.postPageUrl(post.id)))
+        SavedDownloads.remember(app, id, PendingDownload(name, post.tags, artists, source?.postPageUrl(post.id), url))
         Graph.downloadLog.add(post)
         return name
     }

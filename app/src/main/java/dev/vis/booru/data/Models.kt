@@ -189,7 +189,7 @@ data class CustomApi(
                 autocompleteUrl = "{base}/tags.json?search[name_matches]={term}*&search[order]=count&limit=12",
             ),
             "Gelbooru-like" to CustomApi(
-                postsUrl = "{base}/index.php?page=dapi&s=post&q=index&json=1&tags={tags}&pid={page}&limit={limit}",
+                postsUrl = "{base}/index.php?page=dapi&s=post&q=index&json=1&tags={tags}&pid={page}&limit={limit}&fields=tag_info",
                 firstPage = 0, postsPath = "post", md5Field = "hash", createdField = "",
                 autocompleteUrl = "{base}/autocomplete.php?q={term}", autocompleteNameField = "value", autocompleteCountField = "",
                 postPage = "{web}/index.php?page=post&s=view&id={id}",

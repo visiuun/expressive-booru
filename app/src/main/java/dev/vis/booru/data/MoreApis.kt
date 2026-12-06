@@ -195,7 +195,8 @@ internal class Custom(private val api: BooruApi) {
         val file = url(c.fileField)
         val preview = url(c.previewField) ?: url(c.sampleField) ?: file
         if (file == null && preview == null) return null
-        val (tags, groups) = tags(at(o, c.tagsField))
+        val (tags, ownGroups) = tags(at(o, c.tagsField))
+        val groups = ownGroups ?: postTagGroups(o, tags)
         val rating = s(c.ratingField)?.lowercase()
         return Post(
             sourceId = src.id, id = id,
@@ -219,11 +220,63 @@ internal class Custom(private val api: BooruApi) {
         )
     }
 
-    /** Tags as a space separated string, an array of names, or an object of arrays keyed by category. */
+    /**
+     * Categories a post carries next to a flat tag list, in the shapes booru software uses:
+     *  - Danbooru and its forks: `tag_string_artist`, `tag_string_character`, … (also `tags_artist`, …).
+     *  - Gelbooru 0.2 forks asked with `fields=tag_info`: `tag_info: [{"tag", "type"}]`.
+     * Tags not named in any category stay general. Null when the post has none of these.
+     */
+    internal fun postTagGroups(o: JsonObject, tags: List<String>): Map<TagCategory, List<String>>? {
+        val types = HashMap<String, TagCategory>()
+        for ((k, v) in o) {
+            val cat = SPLIT_KEY.matchEntire(k)?.groupValues?.get(1) ?: continue
+            val names = when (v) {
+                is JsonPrimitive -> v.contentOrNull.orEmpty().split(' ')
+                is JsonArray -> v.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                else -> emptyList()
+            }
+            names.filter { it.isNotBlank() }.forEach { types[it.replace(' ', '_').lowercase()] = category(cat) }
+        }
+        (o["tag_info"] as? JsonArray)?.forEach { e ->
+            val t = e as? JsonObject ?: return@forEach
+            val name = t.str("tag") ?: t.str("name") ?: return@forEach
+            types[name.replace(' ', '_').lowercase()] = typeCategory(t.str("type") ?: t.str("category"))
+        }
+        if (types.isEmpty() || types.values.all { it == TagCategory.GENERAL }) return null
+        // Some sites leave the general tags out of the main list; take every tag the categories name.
+        val all = (tags + types.keys.filter { k -> tags.none { it.lowercase() == k } }).distinct()
+        return all.groupBy { types[it.lowercase()] ?: TagCategory.GENERAL }.toSortedMap(compareBy { it.ordinal })
+    }
+
+    /** A tag type by name or by number (Danbooru / Gelbooru numbering: 0 general, 1 artist, 3 copyright, 4 character, 5 meta). */
+    private fun typeCategory(t: String?) = when (t?.lowercase()?.trim()) {
+        null, "", "0", "general", "tag" -> TagCategory.GENERAL
+        "1" -> TagCategory.ARTIST
+        "3" -> TagCategory.COPYRIGHT
+        "4" -> TagCategory.CHARACTER
+        "5" -> TagCategory.META
+        "6" -> TagCategory.OTHER
+        else -> category(t)
+    }
+
+    /** Tags as a space separated string, an array of names (or of {name, type} objects), or an object of arrays keyed by category. */
     private fun tags(el: kotlinx.serialization.json.JsonElement?): Pair<List<String>, Map<TagCategory, List<String>>?> = when (el) {
         is JsonPrimitive -> (el.contentOrNull.orEmpty().split(' ').filter { it.isNotBlank() }) to null
-        is JsonArray -> el.mapNotNull { e -> (e as? JsonPrimitive)?.contentOrNull ?: (e as? JsonObject)?.let { it.str("name") ?: it.str("tag") } }
-            .map { it.replace(' ', '_') } to null
+        is JsonArray -> {
+            // Objects may carry their type: Sankaku-style {"name", "type"}, Szurubooru-style {"names": [...], "category"}.
+            val entries = el.mapNotNull { e ->
+                (e as? JsonPrimitive)?.contentOrNull?.let { it to null }
+                    ?: (e as? JsonObject)?.let { t ->
+                        val name = t.str("name") ?: t.str("tag") ?: ((t["names"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.contentOrNull
+                        name?.let { it to (t.str("category") ?: t.str("type") ?: t.str("tag_type")) }
+                    }
+            }.map { (n, type) -> n.replace(' ', '_') to type }
+            val names = entries.map { it.first }
+            val groups = if (entries.any { it.second != null })
+                entries.groupBy({ typeCategory(it.second) }, { it.first }).toSortedMap(compareBy { it.ordinal })
+            else null
+            names to groups?.takeIf { g -> g.keys.any { it != TagCategory.GENERAL } }
+        }
         is JsonObject -> {
             val groups = el.entries.mapNotNull { (k, v) ->
                 val names = (v as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
@@ -257,6 +310,9 @@ internal class Custom(private val api: BooruApi) {
     }
 
     companion object {
+        /** Danbooru-style per-category tag fields: `tag_string_artist`, `tags_character`, … */
+        private val SPLIT_KEY = Regex("""(?:tag_string|tags?)_(artist|copyright|character|species|general|meta|metadata|lore|series|model)""")
+
         /** Follow a dot path ("file.url", "media.0.src"); a blank path is the element itself. */
         fun at(el: kotlinx.serialization.json.JsonElement?, path: String): kotlinx.serialization.json.JsonElement? {
             var cur = el
