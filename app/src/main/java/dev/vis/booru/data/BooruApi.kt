@@ -61,8 +61,7 @@ class BooruApi(
             val browserUa = if (wantsBrowser(req.url)) browserUserAgent else null
             if (browserUa != null) b.header("User-Agent", browserUa)
             else if (req.header("User-Agent") == null) b.header("User-Agent", userAgent)
-            // Nozomi's image hosts only answer requests that come from nozomi.la.
-            if (req.header("Referer") == null && req.url.host.endsWith(NOZOMI_CDN)) b.header("Referer", "https://nozomi.la/")
+            if (req.header("Referer") == null) refererFor(req.url)?.let { b.header("Referer", it) }
             chain.proceed(b.build())
         }
         .build()
@@ -694,6 +693,17 @@ class BooruApi(
         // Danbooru "You cannot go beyond page 1000", e621 "…beyond page 750", Gelbooru "Too deep! Pull it back some."
         private val PAGE_CAP = Regex("beyond page|too deep", RegexOption.IGNORE_CASE)
         const val NOZOMI_CDN = "gold-usergeneratedcontent.net"
+
+        /**
+         * Image hosts that only serve requests coming from their own site; anything else gets a
+         * redirect instead of the file. Nozomi's CDN wants nozomi.la, and Gelbooru's image hosts
+         * (img4.gelbooru.com, video-cdn4.gelbooru.com…) want gelbooru.com.
+         */
+        fun refererFor(url: HttpUrl): String? = when {
+            url.host.endsWith(NOZOMI_CDN) -> "https://nozomi.la/"
+            url.host == "gelbooru.com" || url.host.endsWith(".gelbooru.com") -> "https://gelbooru.com/"
+            else -> null
+        }
         private val MD5 = Regex("[0-9a-fA-F]{32}")
         private val XML_REASON = Regex("reason=\"([^\"]*)\"")
         private val HTML_TAG_ITEM = Regex("<li class=\"tag-type-([a-z]+)[^\"]*\">(.*?)</li>", RegexOption.DOT_MATCHES_ALL)
