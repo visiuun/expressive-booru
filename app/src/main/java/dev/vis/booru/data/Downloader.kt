@@ -136,37 +136,56 @@ object BulkDownloader {
         val app = context.applicationContext
         Downloader.requestPermissionsOnce()
         val hint = artistHint(query)
+        // "Everything" goes through each site in turn; one site failing doesn't stop the others.
+        val everything = source.id == Everything.ID
+        val sites = if (everything) Everything.sites() else listOf(source)
         _state.value = Progress(source.id, query)
         job = scope.launch {
             val settings = Graph.settings.settings.first()
             var p = Progress(source.id, query)
             var seen = 0
+            var page = 0
+            var failed = 0
+            var lastError: Exception? = null
+            // md5 when known, so an image cross-posted to several sites is only saved once.
+            val queuedKeys = HashSet<String>()
             try {
-                var page = 0
-                var cursor: String? = null
-                while (seen < MAX_POSTS) {
-                    val result = fetchWithRetry(source, Everything.translate(query, source.type), cursor)
-                    val batch = runCatching { Graph.api.withArtists(source, result.posts) }.getOrDefault(result.posts)
-                    for (post in batch) {
-                        if (seen >= MAX_POSTS) break
-                        seen++
-                        if (!settings.allows(post) || Graph.downloadLog.has(post)) {
-                            p = p.copy(skipped = p.skipped + 1)
-                            continue
+                for (site in sites) {
+                    if (seen >= MAX_POSTS) break
+                    try {
+                        var cursor: String? = null
+                        while (seen < MAX_POSTS) {
+                            val result = fetchWithRetry(site, Everything.translate(query, site.type), cursor)
+                            val batch = runCatching { Graph.api.withArtists(site, result.posts) }.getOrDefault(result.posts)
+                            for (post in batch) {
+                                if (seen >= MAX_POSTS) break
+                                seen++
+                                if (!settings.allows(post) || Graph.downloadLog.has(post) || !queuedKeys.add(post.md5 ?: post.key)) {
+                                    p = p.copy(skipped = p.skipped + 1)
+                                    continue
+                                }
+                                p = try {
+                                    Downloader.enqueue(app, post, hint)
+                                    p.copy(queued = p.queued + 1)
+                                } catch (e: IllegalStateException) {
+                                    p.copy(skipped = p.skipped + 1)
+                                }
+                            }
+                            page++
+                            p = p.copy(pages = page)
+                            _state.value = p
+                            cursor = result.next ?: break
+                            delay(350) // stay polite to the site's API
                         }
-                        p = try {
-                            Downloader.enqueue(app, post, hint)
-                            p.copy(queued = p.queued + 1)
-                        } catch (e: IllegalStateException) {
-                            p.copy(skipped = p.skipped + 1)
-                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (!everything) throw e
+                        failed++
+                        lastError = e
                     }
-                    page++
-                    p = p.copy(pages = page)
-                    _state.value = p
-                    cursor = result.next ?: break
-                    delay(350) // stay polite to the site's API
                 }
+                if (everything && sites.isNotEmpty() && failed == sites.size) throw lastError!!
                 p = p.copy(done = true)
             } catch (e: CancellationException) {
                 p = p.copy(done = true, error = "Stopped")

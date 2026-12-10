@@ -162,7 +162,7 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
                 }
                 SortMenu(source, query) { q -> nav.navigate(Routes.results(source.id, q)) }
                 if (!root && query.isNotBlank()) {
-                    if (source.id != Everything.ID) IconButton(onClick = { confirmBulk = true }, enabled = bulk?.done != false) {
+                    IconButton(onClick = { confirmBulk = true }, enabled = bulk?.done != false) {
                         Icon(Icons.Rounded.DownloadForOffline, "Download all")
                     }
                     IconButton(onClick = {
@@ -218,7 +218,7 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
 
         bulk?.let { b ->
             BulkProgressPill(
-                b, Graph.sources.resolve(b.sourceId)?.name ?: b.sourceId,
+                b, if (b.sourceId == Everything.ID) "every site" else Graph.sources.resolve(b.sourceId)?.name ?: b.sourceId,
                 Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 16.dp + LocalBottomInset.current),
             )
         }
@@ -244,15 +244,18 @@ fun BrowseScreen(nav: NavHostController, settings: AppSettings, requestedSourceI
 
     if (confirmBulk) {
         val hint = BulkDownloader.artistHint(query)
+        val everything = source.id == Everything.ID
+        val where = if (everything) "every site" else source.name
         AlertDialog(
             onDismissRequest = { confirmBulk = false },
             icon = { Icon(Icons.Rounded.DownloadForOffline, null) },
             title = { Text("Download all of “$query”?") },
             text = {
                 Text(
-                    "Goes through every page on ${source.name} and saves the originals to Downloads/Expressive Booru, up to ${BulkDownloader.MAX_POSTS} posts. " +
+                    "Goes through every page on $where and saves the originals to Downloads/Expressive Booru, up to ${BulkDownloader.MAX_POSTS} posts. " +
                         "Posts hidden by your rating filter or blacklist are skipped, and so is anything you've already downloaded with this app." +
-                        (hint?.let { "\n\nWhen ${source.name} doesn't say who the artist is, files are named [$it]." } ?: ""),
+                        (if (everything) " The same image posted to several sites is only saved once." else "") +
+                        (hint?.let { "\n\nWhen ${if (everything) "a site" else source.name} doesn't say who the artist is, files are named [$it]." } ?: ""),
                 )
             },
             confirmButton = {
